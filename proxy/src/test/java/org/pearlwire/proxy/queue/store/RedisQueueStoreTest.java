@@ -18,7 +18,7 @@
 package org.pearlwire.proxy.queue.store;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -178,8 +178,11 @@ class RedisQueueStoreTest extends QueueStoreContract {
 
   @Test
   void passesOverPlayersThatTheirProxyDoesNotSend() throws InterruptedException {
-    this.other.join(member(this.bob, 0), OptionalLong.empty());
+    for (int i = 0; i < 60; i++) {
+      this.other.join(member(UUID.randomUUID(), 0), OptionalLong.empty());
+    }
     join(this.alice, 0);
+    join(this.bob, 0);
 
     long start = System.nanoTime();
     Optional<UUID> sent = Optional.empty();
@@ -187,18 +190,39 @@ class RedisQueueStoreTest extends QueueStoreContract {
       sent = dispatch(NONE);
       Thread.sleep(100);
     }
-
     assertEquals(Optional.of(this.alice), sent);
     assertTrue(System.nanoTime() - start > Duration.ofSeconds(3).toNanos());
+
+    // The other proxy can send its players again
+    assertTrue(this.other.dispatch("game", ONLINE, NONE, LONG).isPresent());
+    assertEquals(Optional.empty(), dispatch(NONE));
   }
 
   @Test
-  void changesEpochWhenDataIsLost() {
-    String epoch = this.store.sync(LONG).epoch();
-    assertEquals(epoch, this.other.sync(LONG).epoch());
-
+  void noticesLostData() {
+    assertFalse(this.store.sync(LONG).isLost());
     this.client.del(this.prefix + "epoch");
-    assertNotEquals(epoch, this.store.sync(LONG).epoch());
+    assertTrue(this.store.sync(LONG).isLost());
+    assertFalse(this.store.sync(LONG).isLost());
+
+    // Redis was restored from a backup
+    this.client.set(this.prefix + "revision", "1");
+    assertTrue(this.store.sync(LONG).isLost());
+    assertFalse(this.store.sync(LONG).isLost());
+  }
+
+  @Test
+  void addsNewPlayersBehindLostOnes() {
+    join(this.alice, 0);
+    final long sequence = join(this.bob, 0).sequence();
+    this.store.sync(LONG);
+    this.client.del(this.client.keys(this.prefix + "*")
+        .toArray(String[]::new));
+
+    join(this.carol, 0);
+    this.store.join(member(this.bob, 0), OptionalLong.of(sequence));
+    assertEquals(1, entry(this.bob).position());
+    assertEquals(2, entry(this.carol).position());
   }
 
   @Test

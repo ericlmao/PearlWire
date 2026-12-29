@@ -23,9 +23,9 @@ import java.util.Set;
 /**
  * The state of the queues from the view of one proxy.
  *
- * @param epoch changes when the store has lost its data
+ * @param isLost whether the store has lost or reset data since the last snapshot
  * @param paused the queues that don't send players
  * @param entries the players of this proxy
  */
-public record QueueSnapshot(String epoch, Set<String> paused, List<QueueEntry> entries) {
+public record QueueSnapshot(boolean isLost, Set<String> paused, List<QueueEntry> entries) {
 }

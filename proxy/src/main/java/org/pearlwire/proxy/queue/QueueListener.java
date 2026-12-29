@@ -38,7 +38,9 @@ record QueueListener(QueueManager manager) {
         PostOrder.LAST, event -> this.manager.onDisconnect(event.getPlayer()));
     server.getEventManager().register(VelocityVirtualPlugin.INSTANCE, KickedFromServerEvent.class,
         event -> {
-          if (!event.kickedDuringServerConnect()) {
+          // A player who left their server before the new one refused them is on neither of them
+          if (event.getPlayer().getCurrentServer()
+              .filter(current -> current.getServer().equals(event.getServer())).isPresent()) {
             this.manager.onKick(event.getPlayer(), event.getServer(),
                 event.getServerKickReason().orElse(null));
           }

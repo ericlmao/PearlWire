@@ -32,6 +32,9 @@ final class QueueSession {
   private volatile @Nullable String requeue;
   // The queue the player should have joined automatically
   private @Nullable String missedQueue;
+  private volatile boolean kicked;
+  private boolean connecting;
+  private long busyUntil;
   private boolean resumed;
   private long lastMessage;
 
@@ -55,6 +58,45 @@ final class QueueSession {
     String queue = this.requeue;
     this.requeue = null;
     return queue;
+  }
+
+  /**
+   * Returns whether a server has kicked the player since the queue started to connect them.
+   *
+   * @return whether a server has kicked the player
+   */
+  boolean isKicked() {
+    return this.kicked;
+  }
+
+  void setKicked(boolean kicked) {
+    this.kicked = kicked;
+  }
+
+  /**
+   * Returns whether the queue is connecting the player to a server.
+   *
+   * @return whether the player is connecting
+   */
+  boolean isConnecting() {
+    return this.connecting;
+  }
+
+  void setConnecting(boolean connecting) {
+    this.connecting = connecting;
+  }
+
+  /**
+   * Returns until when the store passes over the player.
+   *
+   * @return the time
+   */
+  long busyUntil() {
+    return this.busyUntil;
+  }
+
+  void setBusyUntil(long time) {
+    this.busyUntil = time;
   }
 
   @Nullable String missedQueue() {

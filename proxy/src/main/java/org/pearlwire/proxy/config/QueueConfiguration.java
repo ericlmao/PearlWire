@@ -26,6 +26,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.minimessage.ParsingException;
 
 /**
  * The {@code queue} section of {@code pearlwire.toml}. The names of queues and servers are in lower
@@ -105,7 +107,7 @@ public record QueueConfiguration(
         reader.table("groups", QueueConfiguration::readGroup),
         reader.table("waiting-servers", QueueConfiguration::lowerCase),
         reader.table("max-players", value -> toInteger("max-players", value, 0, Integer.MAX_VALUE)),
-        reader.table("display-names", Object::toString),
+        reader.table("display-names", value -> toMiniMessage("display-names", value)),
         new Redis(
             reader.get("redis.enabled"),
             reader.get("redis.host"),
@@ -147,6 +149,16 @@ public record QueueConfiguration(
 
   private static String lowerCase(Object value) {
     return value.toString().toLowerCase(Locale.ROOT);
+  }
+
+  private static String toMiniMessage(String name, Object value) {
+    try {
+      MiniMessage.miniMessage().deserialize(value.toString());
+      return value.toString();
+    } catch (ParsingException e) {
+      throw new IllegalArgumentException(
+          "queue." + name + " is not valid MiniMessage: " + e.getMessage(), e);
+    }
   }
 
   private static int toInteger(String name, Object value, int min, int max) {
@@ -232,7 +244,7 @@ public record QueueConfiguration(
       Map<String, String> messages = new LinkedHashMap<>();
       UnmodifiableConfig defaultMessages = this.defaults.get("queue.messages");
       for (String name : defaultMessages.valueMap().keySet()) {
-        messages.put(name, get("messages." + name));
+        messages.put(name, toMiniMessage("messages." + name, get("messages." + name)));
       }
       return Map.copyOf(messages);
     }

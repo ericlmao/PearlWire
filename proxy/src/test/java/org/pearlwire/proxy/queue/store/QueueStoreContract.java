@@ -162,6 +162,19 @@ abstract class QueueStoreContract {
   }
 
   @Test
+  void findsPlayerForFullServerFarBehind() {
+    List<ServerCapacity> full = List.of(new ServerCapacity("game", 10, 10, 0));
+    for (int i = 0; i < 150; i++) {
+      join(UUID.randomUUID(), 0);
+    }
+    store().join(new QueueMember(this.bob, "Bob", "session", "game", 0, true),
+        OptionalLong.empty());
+
+    assertEquals(Optional.of(new Dispatch(this.bob, "game")),
+        store().dispatch("game", full, NONE, LONG));
+  }
+
+  @Test
   void picksServerWithFewestPlayers() {
     join(this.alice, 0);
     join(this.bob, 0);

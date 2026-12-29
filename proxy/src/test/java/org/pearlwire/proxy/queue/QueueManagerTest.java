@@ -398,7 +398,8 @@ class QueueManagerTest {
     TestPlayer alice = connect("Alice");
     alice.moveTo("KitPvP");
     setOffline("KitPvP");
-    this.manager.onKick(alice.player, server("kitpvp"), Component.text("Server is restarting"));
+    this.manager.onKick(alice.player, server("kitpvp"),
+        Component.translatable("velocity.error.internal-server-connection-error"));
     alice.moveTo("limbo");
     assertEquals("You joined the queue for KitPvP. You are #1 of 1. Leave", alice.lastMessage());
 
@@ -473,6 +474,69 @@ class QueueManagerTest {
     load("queue.enabled = false");
     assertEquals("You were removed from the queue for KitPvP.", alice.lastMessage());
     assertFalse(this.commands.hasCommand("queue"));
+  }
+
+  @Test
+  void removesPlayersOfRemovedGroup() throws IOException {
+    setOffline("lobby-1");
+    setOffline("lobby-2");
+    TestPlayer alice = new TestPlayer("Alice", UUID.randomUUID());
+    alice.moveTo("limbo");
+    assertTrue(alice.isQueued());
+
+    load("[queue.groups]\nhub = [\"lobby-1\"]");
+    assertFalse(alice.isQueued());
+    assertEquals("You were removed from the queue for lobby.", alice.lastMessage());
+  }
+
+  @Test
+  void sendsOthersWhilePlayerSwitchesServers() {
+    this.manager.setPaused("kitpvp", true);
+    advance(Duration.ofSeconds(1));
+    TestPlayer alice = connect("Alice");
+    TestPlayer bob = connect("Bob");
+    this.manager.join(alice.player, "kitpvp");
+    this.manager.join(bob.player, "kitpvp");
+    when(alice.player.getCurrentServer()).thenReturn(Optional.empty());
+    this.manager.setPaused("kitpvp", false);
+    advance(Duration.ofSeconds(1));
+
+    assertEquals(List.of("KitPvP"), bob.requests);
+    advance(Duration.ofSeconds(10));
+    assertEquals(List.of(), alice.requests);
+    alice.moveTo("limbo");
+    advance(Duration.ofSeconds(3));
+    assertEquals(List.of("KitPvP"), alice.requests);
+  }
+
+  @Test
+  void waitsForSlowConnection() {
+    TestPlayer alice = connect("Alice");
+    this.manager.join(alice.player, "kitpvp");
+    when(alice.player.getCurrentServer()).thenReturn(Optional.empty());
+    advance(Duration.ofMinutes(2));
+    assertEquals(1, alice.requests.size());
+
+    alice.accept();
+    assertFalse(alice.isQueued());
+  }
+
+  @Test
+  void noticesArrivalWhileStoreWasUnavailable() {
+    setOffline("lobby-2");
+    setPlayers("lobby-1", 100, 100);
+    TestPlayer alice = new TestPlayer("Alice", UUID.randomUUID());
+    alice.moveTo("limbo");
+    assertTrue(alice.isQueued());
+    this.broken = true;
+    advance(Duration.ofSeconds(1));
+    alice.moveTo("lobby-1");
+    this.broken = false;
+    setPlayers("lobby-2", 0, 100);
+    advance(Duration.ofSeconds(8));
+
+    assertFalse(alice.isQueued());
+    assertEquals(List.of(), alice.requests);
   }
 
   @Test

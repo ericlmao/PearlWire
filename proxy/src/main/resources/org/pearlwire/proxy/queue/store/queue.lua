@@ -12,9 +12,11 @@ local PRIORITY_LIMIT = 1000
 -- Sequences stay below this, so that a score is a whole number that a double can represent
 local SEQUENCE_LIMIT = 4398046511104
 local PROXY_TIMEOUT = 10000
--- How many players at the front of a queue to check
-local SCAN_LIMIT = 100
--- Pass over a player whose proxy doesn't send them after this time, and check them again later
+-- How many players at the front of a queue to check, and how many to load at once
+local SCAN_LIMIT = 2000
+local SCAN_BATCH = 50
+-- If a proxy doesn't send its player who is next after this time, pass over all its players in the
+-- queue for a while. It may not be able to reach the server.
 local CLAIM_TIMEOUT = 3000
 local CLAIM_RETRY = 10000
 -- The counts of players on a server are never older than this
@@ -30,11 +32,27 @@ local PROXIES = prefix .. 'proxies' -- sorted set: proxy -> last sync
 local PAUSED = prefix .. 'paused' -- set: queue
 local LAST_SENT = prefix .. 'last-sent' -- hash: queue -> time
 local SEQUENCE = prefix .. 'sequence'
-local EPOCH = prefix .. 'epoch'
+local EPOCH = prefix .. 'epoch' -- changes when all data is lost
+local REVISION = prefix .. 'revision' -- goes back when Redis restores an old backup
 
 -- sorted set: player -> score
 local function waiting_key(queue)
   return prefix .. 'waiting:' .. queue
+end
+
+-- sorted set: player who is sent to full servers -> score
+local function full_key(queue)
+  return prefix .. 'full:' .. queue
+end
+
+-- hash: proxy -> since when and until when its player has blocked the queue
+local function blocked_key(queue)
+  return prefix .. 'blocked:' .. queue
+end
+
+-- sorted set: proxy -> until when to pass over its players
+local function skipped_key(queue)
+  return prefix .. 'skipped:' .. queue
 end
 
 -- sorted set: player who is being sent -> when the slot is free again
@@ -67,6 +85,7 @@ end
 -- Removes everything that depends on the state of an entry
 local function detach(id, entry)
   redis.call('ZREM', waiting_key(entry.queue), id)
+  redis.call('ZREM', full_key(entry.queue), id)
   redis.call('ZREM', AWAY, id)
   redis.call('ZREM', SENDING, id)
   if entry.server then
@@ -90,7 +109,11 @@ local function set_waiting(id, entry, owner)
   entry.proxy = owner
   redis.call('SADD', players_key(owner), id)
   local score = (PRIORITY_LIMIT - entry.priority) * SEQUENCE_LIMIT + entry.sequence
-  redis.call('ZADD', waiting_key(entry.queue), string.format('%.0f', score), id)
+  score = string.format('%.0f', score)
+  redis.call('ZADD', waiting_key(entry.queue), score, id)
+  if entry.ignores_full then
+    redis.call('ZADD', full_key(entry.queue), score, id)
+  end
   save(id, entry)
 end
 
@@ -129,9 +152,18 @@ local function describe(id, entry)
   }
 end
 
+local function raise_sequence(sequence)
+  if tonumber(sequence) > tonumber(redis.call('GET', SEQUENCE) or '0') then
+    redis.call('SET', SEQUENCE, sequence)
+  end
+end
+
 local operations = {}
 
-function operations.join(id, name, session, queue, priority, ignores_full, sequence)
+-- known_sequence is the last one the proxy knows, which is higher if Redis has lost data
+function operations.join(
+    id, name, session, queue, priority, ignores_full, sequence, known_sequence)
+  raise_sequence(known_sequence)
   local entry = load(id)
   if entry and entry.queue ~= queue then
     delete(id, entry)
@@ -141,9 +173,7 @@ function operations.join(id, name, session, queue, priority, ignores_full, seque
     entry = { queue = queue, attempts = 0 }
     if sequence ~= '' then
       entry.sequence = tonumber(sequence)
-      if entry.sequence > tonumber(redis.call('GET', SEQUENCE) or '0') then
-        redis.call('SET', SEQUENCE, sequence)
-      end
+      raise_sequence(sequence)
     else
       entry.sequence = redis.call('INCR', SEQUENCE)
     end
@@ -228,25 +258,36 @@ local function pick_servers(servers)
   return emptiest, free
 end
 
--- Checks if the proxy of the first player has had enough time to send them
-local function is_unclaimed(id, entry)
-  if not entry.blocked_since or now - entry.blocked_at > 1000 then
-    entry.blocked_since = now
+-- Checks if a proxy has had enough time to send its player who is next
+local function is_unclaimed(queue, owner)
+  local blocked = redis.call('HGET', blocked_key(queue), owner)
+  local since, seen = now, now
+  if blocked then
+    since, seen = string.match(blocked, '(%d+) (%d+)')
+    since, seen = tonumber(since), tonumber(seen)
+    if now - seen > 1000 then
+      -- Something else has kept the queue from sending players in the meantime
+      since = now
+    end
   end
-  entry.blocked_at = now
-  local unclaimed = now - entry.blocked_since > CLAIM_TIMEOUT
-  if unclaimed then
-    entry.retry_at = now + CLAIM_RETRY
-    entry.blocked_since = nil
-    entry.blocked_at = nil
+  if now - since > CLAIM_TIMEOUT then
+    redis.call('HDEL', blocked_key(queue), owner)
+    redis.call('ZADD', skipped_key(queue), now + CLAIM_RETRY, owner)
+    return true
   end
-  save(id, entry)
-  return unclaimed
+  redis.call('HSET', blocked_key(queue), owner, string.format('%.0f %.0f', since, now))
+  return false
 end
 
 function operations.dispatch(queue, interval, timeout, ...)
   if redis.call('SISMEMBER', PAUSED, queue) == 1 then
     return false
+  end
+  local emptiest, free = pick_servers({...})
+  if free then
+    -- The proxy is able to send players
+    redis.call('HDEL', blocked_key(queue), proxy)
+    redis.call('ZREM', skipped_key(queue), proxy)
   end
   local last_sent = tonumber(redis.call('HGET', LAST_SENT, queue) or '0')
   -- The clock may have been set back
@@ -254,28 +295,38 @@ function operations.dispatch(queue, interval, timeout, ...)
     return false
   end
 
-  local emptiest, free = pick_servers({...})
-  for _, id in ipairs(redis.call('ZRANGE', waiting_key(queue), 0, SCAN_LIMIT - 1)) do
-    local entry = load(id)
-    local server = free or (entry and entry.ignores_full and emptiest)
-    if not entry then
-      redis.call('ZREM', waiting_key(queue), id)
-    elseif server and (entry.retry_at or 0) <= now then
-      if entry.proxy == proxy then
-        local expiry = now + tonumber(timeout)
-        redis.call('ZREM', waiting_key(queue), id)
-        redis.call('ZADD', SENDING, expiry, id)
-        redis.call('ZADD', slots_key(server), expiry, id)
-        redis.call('HSET', LAST_SENT, queue, now)
-        entry.state = 'sending'
-        entry.server = server
-        entry.blocked_since = nil
-        entry.blocked_at = nil
-        save(id, entry)
-        return { id, server }
-      elseif not is_unclaimed(id, entry) then
-        return false
+  local server = free or emptiest
+  local candidates = free and waiting_key(queue) or full_key(queue)
+  local skipped = {}
+  redis.call('ZREMRANGEBYSCORE', skipped_key(queue), '-inf', now)
+  for _, owner in ipairs(redis.call('ZRANGE', skipped_key(queue), 0, -1)) do
+    skipped[owner] = true
+  end
+
+  for start = 0, SCAN_LIMIT - 1, SCAN_BATCH do
+    local ids = redis.call('ZRANGE', candidates, start, start + SCAN_BATCH - 1)
+    for _, id in ipairs(ids) do
+      local entry = load(id)
+      if entry and (entry.retry_at or 0) <= now and not skipped[entry.proxy] then
+        if entry.proxy == proxy then
+          local expiry = now + tonumber(timeout)
+          redis.call('ZREM', waiting_key(queue), id)
+          redis.call('ZREM', full_key(queue), id)
+          redis.call('ZADD', SENDING, expiry, id)
+          redis.call('ZADD', slots_key(server), expiry, id)
+          redis.call('HSET', LAST_SENT, queue, now)
+          entry.state = 'sending'
+          entry.server = server
+          save(id, entry)
+          return { id, server }
+        elseif not is_unclaimed(queue, entry.proxy) then
+          return false
+        end
+        skipped[entry.proxy] = true
       end
+    end
+    if #ids < SCAN_BATCH then
+      return false
     end
   end
   return false
@@ -316,7 +367,10 @@ function operations.sync(grace, epoch)
       redis.call('SREM', players_key(proxy), id)
     end
   end
-  return { redis.call('GET', EPOCH), redis.call('SMEMBERS', PAUSED), entries }
+  return {
+    redis.call('GET', EPOCH), redis.call('INCR', REVISION),
+    tonumber(redis.call('GET', SEQUENCE) or '0'), redis.call('SMEMBERS', PAUSED), entries
+  }
 end
 
 function operations.pause(queue, paused)

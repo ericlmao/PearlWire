@@ -32,7 +32,6 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -52,6 +51,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.TranslatableComponent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.minimessage.tag.resolver.Placeholder;
 import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
@@ -83,6 +83,8 @@ public final class QueueManager {
   private static final PlainTextComponentSerializer PLAIN_TEXT =
       PlainTextComponentSerializer.builder().flattener(TranslatableMapper.FLATTENER).build();
 
+  private static final String CONNECTION_LOST = "velocity.error.internal-server-connection-error";
+
   private static final Duration TICK_INTERVAL = Duration.ofMillis(250);
   private static final Duration SYNC_INTERVAL = Duration.ofSeconds(1);
   private static final Duration RECONNECT_INTERVAL = Duration.ofSeconds(5);
@@ -101,11 +103,10 @@ public final class QueueManager {
 
   // Only used by the worker
   private final Map<UUID, QueueEntry> entries = new HashMap<>();
-  private final Set<UUID> connecting = new HashSet<>();
   private Set<String> paused = Set.of();
   private @Nullable QueueConfiguration storeConfiguration;
   private @Nullable QueueStore store;
-  private @Nullable String epoch;
+  private boolean isNewStore;
   private boolean available;
   private long nextSync;
   private long nextUpdate;
@@ -254,9 +255,7 @@ public final class QueueManager {
         send(player, QueueMessage.NOT_QUEUED);
         return;
       }
-      openStore().leave(entry.id(), entry.session());
-      this.entries.remove(entry.id());
-      send(player, QueueMessage.LEFT, describe(entry));
+      remove(entry, QueueMessage.LEFT, describe(entry));
     }));
   }
 
@@ -285,7 +284,9 @@ public final class QueueManager {
    */
   public CompletableFuture<Void> add(Player player, ServerQueue queue) {
     return submit(() -> {
-      enqueue(player, queue);
+      if (player.isActive()) {
+        enqueue(player, queue);
+      }
       return null;
     });
   }
@@ -369,7 +370,7 @@ public final class QueueManager {
       }
       resume(session);
       QueueEntry entry = entryOf(player);
-      if (entry != null && serversOf(entry.queue()).contains(current)) {
+      if (entry != null && isOnServerOf(player, entry.queue())) {
         arrive(entry);
       }
       joinMissedQueue(session);
@@ -395,11 +396,18 @@ public final class QueueManager {
    */
   void onKick(Player player, RegisteredServer kickedFrom, @Nullable Component reason) {
     QueueConfiguration settings = configuration();
-    if (!settings.enabled() || !settings.requeueOnKick()) {
+    if (!settings.enabled() || !player.isActive()) {
       return;
     }
+    session(player).setKicked(true);
+    if (!settings.requeueOnKick()) {
+      return;
+    }
+    // The proxy uses this message if a server closes the connection without a reason
+    boolean isLost = reason == null || (reason instanceof TranslatableComponent translatable
+        && translatable.key().equals(CONNECTION_LOST));
     String text = plainText(reason);
-    if (reason != null && (containsAny(text, settings.removalReasons())
+    if (!isLost && (containsAny(text, settings.removalReasons())
         || (!settings.requeueReasons().isEmpty()
         && !containsAny(text, settings.requeueReasons())))) {
       return;
@@ -436,6 +444,11 @@ public final class QueueManager {
   private void reloadStore(QueueConfiguration settings) {
     QueueConfiguration old = this.storeConfiguration;
     if (old != null && old.enabled() == settings.enabled() && old.redis().equals(settings.redis())) {
+      if (this.available) {
+        List.copyOf(this.entries.values()).stream()
+            .filter(entry -> findQueue(entry.queue()).isEmpty())
+            .forEach(entry -> remove(entry, QueueMessage.REMOVED, describe(entry)));
+      }
       return;
     }
     this.storeConfiguration = settings;
@@ -452,7 +465,7 @@ public final class QueueManager {
       }
     }
     this.store = settings.enabled() ? this.storeFactory.apply(settings) : null;
-    this.epoch = null;
+    this.isNewStore = true;
     this.paused = Set.of();
     this.available = this.store != null;
     this.nextSync = this.clock.getAsLong();
@@ -501,12 +514,11 @@ public final class QueueManager {
       this.available = true;
       logger.info("The server queues are available again.");
     }
-    boolean isLost = this.epoch != null && !this.epoch.equals(snapshot.epoch());
-    if (isLost || (this.epoch == null && !this.entries.isEmpty())) {
-      restore(current, isLost);
+    if (snapshot.isLost() || (this.isNewStore && !this.entries.isEmpty())) {
+      restore(current, snapshot);
       snapshot = current.sync(grace);
     }
-    this.epoch = snapshot.epoch();
+    this.isNewStore = false;
     this.paused = snapshot.paused();
 
     Map<UUID, QueueEntry> found = new HashMap<>();
@@ -517,6 +529,10 @@ public final class QueueManager {
         current.disconnect(entry.id(), entry.session(), grace);
       } else {
         found.put(entry.id(), entry);
+        if (!this.entries.containsKey(entry.id())) {
+          // The player joined, but the store took too long to answer
+          send(session.player(), QueueMessage.JOINED, describe(entry));
+        }
       }
     }
     for (QueueEntry entry : this.entries.values()) {
@@ -536,12 +552,8 @@ public final class QueueManager {
     this.entries.clear();
     this.entries.putAll(found);
 
-    for (QueueEntry entry : found.values()) {
-      if (entry.sending() && !this.connecting.contains(entry.id())) {
-        // The store was not available when the connection completed
-        settle(entry);
-      }
-    }
+    // The store may not have been available when a player reached a server
+    found.values().forEach(this::settle);
     for (QueueSession session : this.sessions.values()) {
       if (session.player().isActive() && currentServer(session.player()).isPresent()) {
         resume(session);
@@ -551,10 +563,16 @@ public final class QueueManager {
   }
 
   /** Adds the players of this proxy to a store that has lost them or is new. */
-  private void restore(QueueStore current, boolean isLost) {
+  private void restore(QueueStore current, QueueSnapshot snapshot) {
+    boolean isLost = !this.isNewStore;
     if (isLost) {
-      logger.warn("Redis has lost the server queues. Restoring the players of this proxy.");
+      logger.warn("Redis has lost data. Restoring the players of this proxy in the server queues.");
+      snapshot.paused().stream().filter(queue -> !this.paused.contains(queue))
+          .forEach(queue -> current.setPaused(queue, false));
       this.paused.forEach(queue -> current.setPaused(queue, true));
+      // Players who have left the queue since
+      snapshot.entries().stream().filter(entry -> !this.entries.containsKey(entry.id()))
+          .forEach(entry -> current.leave(entry.id(), entry.session()));
     }
     List<QueueEntry> members = this.entries.values().stream()
         .sorted(Comparator.comparingLong(QueueEntry::sequence)).toList();
@@ -563,15 +581,19 @@ public final class QueueManager {
       if (session != null && session.id().equals(entry.session())) {
         current.join(toMember(session, entry.queue()),
             isLost ? OptionalLong.of(entry.sequence()) : OptionalLong.empty());
+        session.setBusyUntil(0);
       }
     }
   }
 
   private void settle(QueueEntry entry) {
-    Player player = this.sessions.get(entry.id()).player();
-    if (currentServer(player).filter(serversOf(entry.queue())::contains).isPresent()) {
+    QueueSession session = this.sessions.get(entry.id());
+    if (session.isConnecting()) {
+      return;
+    }
+    if (isOnServerOf(session.player(), entry.queue())) {
       arrive(entry);
-    } else {
+    } else if (entry.sending()) {
       openStore().fail(entry.id(), entry.session(), BUSY_DELAY, false);
     }
   }
@@ -585,12 +607,11 @@ public final class QueueManager {
     if (entryOf(player) == null) {
       Optional<String> queue = openStore().resume(player.getUniqueId(), session.id(), true);
       if (queue.isPresent()) {
-        // The permissions of the player may have changed
-        if (findQueue(queue.get()).isPresent()
-            && QueuePermissions.canJoin(player, queue.get(), configuration())) {
+        if (findQueue(queue.get()).isPresent()) {
+          // The priority of the player may have changed
           QueueEntry entry = openStore().join(toMember(session, queue.get()), OptionalLong.empty());
           this.entries.put(entry.id(), entry);
-          if (currentServer(player).filter(serversOf(entry.queue())::contains).isEmpty()) {
+          if (!isOnServerOf(player, entry.queue())) {
             send(player, QueueMessage.RESUMED, describe(entry));
           }
         } else {
@@ -659,6 +680,9 @@ public final class QueueManager {
     this.monitor.refresh(servers);
     List<ServerCapacity> online =
         this.monitor.findOnline(servers, configuration().maxPlayers());
+    if (!online.isEmpty()) {
+      passOverBusyPlayers(queue);
+    }
     while (!online.isEmpty() && !this.paused.contains(queue) && isAnyoneWaiting(queue)) {
       Optional<Dispatch> next = openStore().dispatch(queue, online,
           configuration().sendInterval(), connectTimeout().plusSeconds(5));
@@ -666,6 +690,24 @@ public final class QueueManager {
         return;
       }
       connect(queue, next.get());
+    }
+  }
+
+  /**
+   * Keeps the store from picking players who are switching servers, because everyone else would have
+   * to wait for the next interval.
+   */
+  private void passOverBusyPlayers(String queue) {
+    long now = this.clock.getAsLong();
+    for (QueueEntry entry : this.entries.values()) {
+      QueueSession session = this.sessions.get(entry.id());
+      if (session != null && entry.queue().equals(queue) && !entry.sending()
+          && now >= session.busyUntil()
+          && (session.isConnecting() || currentServer(session.player()).isEmpty())) {
+        openStore().fail(entry.id(), entry.session(), BUSY_DELAY, false);
+        // A bit earlier, so that there is no gap
+        session.setBusyUntil(now + BUSY_DELAY.minus(TICK_INTERVAL.multipliedBy(2)).toMillis());
+      }
     }
   }
 
@@ -690,18 +732,22 @@ public final class QueueManager {
         entry.size(), entry.sequence()));
     Player player = session.player();
     RegisteredServer target = this.server.getServer(dispatch.server()).orElse(null);
-    if (target == null || currentServer(player).isEmpty()) {
-      // The player is switching servers
+    if (isOnServerOf(player, queue)) {
+      arrive(entry);
+      return;
+    }
+    if (target == null || session.isConnecting() || currentServer(player).isEmpty()) {
       openStore().fail(entry.id(), entry.session(), BUSY_DELAY, false);
       return;
     }
 
     send(player, QueueMessage.SENDING, describe(entry), serverTag(target));
-    this.connecting.add(entry.id());
+    session.setConnecting(true);
+    session.setKicked(false);
+    // This has no timeout, because players can take long to load a resource pack
     player.createConnectionRequest(target).connect()
-        .orTimeout(connectTimeout().toMillis(), TimeUnit.MILLISECONDS)
         .whenCompleteAsync((result, failure) -> {
-          this.connecting.remove(entry.id());
+          session.setConnecting(false);
           run(() -> onConnect(session, queue, target, result, failure));
         }, this.worker);
   }
@@ -712,7 +758,8 @@ public final class QueueManager {
     ConnectionRequestBuilder.Status status = result == null ? null : result.getStatus();
     boolean connected = status == ConnectionRequestBuilder.Status.SUCCESS
         || status == ConnectionRequestBuilder.Status.ALREADY_CONNECTED;
-    final boolean moved = !connected && moveToFallback(player, target, result, failure);
+    final boolean moved = !connected && !session.isKicked()
+        && moveToFallback(player, target, result, failure);
 
     QueueConfiguration settings = configuration();
     Component reason = result == null ? null : result.getReasonComponent().orElse(null);
@@ -731,12 +778,11 @@ public final class QueueManager {
       return;
     }
     Component shownReason = reason != null ? reason
-        : Component.translatable("velocity.error.internal-server-connection-error");
+        : Component.translatable(CONNECTION_LOST);
     TagResolver tags = TagResolver.resolver(describe(entry), serverTag(target),
         Placeholder.component("reason", shownReason));
     if (rejected) {
-      remove(entry);
-      send(player, QueueMessage.REJECTED, tags);
+      remove(entry, QueueMessage.REJECTED, tags);
       return;
     }
 
@@ -744,8 +790,7 @@ public final class QueueManager {
     OptionalInt attempts = openStore().fail(entry.id(), entry.session(),
         counts ? settings.retryDelay() : BUSY_DELAY, counts);
     if (settings.maxAttempts() > 0 && attempts.orElse(0) >= settings.maxAttempts()) {
-      remove(entry);
-      send(player, QueueMessage.GAVE_UP, tags);
+      remove(entry, QueueMessage.GAVE_UP, tags);
     } else if (counts && !moved) {
       send(player, QueueMessage.FAILED, tags);
     }
@@ -774,8 +819,7 @@ public final class QueueManager {
         connectedPlayer.handleConnectionException(target, failure, true);
       } else if (!(result instanceof ConnectionRequestResults.Impl impl) || impl.isSafe()) {
         connectedPlayer.handleConnectionException(target, DisconnectPacket.create(
-            result.getReasonComponent().orElse(Component.translatable(
-                "velocity.error.internal-server-connection-error")),
+            result.getReasonComponent().orElse(Component.translatable(CONNECTION_LOST)),
             connectedPlayer.getProtocolVersion(), connectedPlayer.getConnection().getState()),
             true);
       }
@@ -788,9 +832,13 @@ public final class QueueManager {
     this.entries.remove(entry.id());
   }
 
-  private void remove(QueueEntry entry) {
+  private void remove(QueueEntry entry, QueueMessage message, TagResolver tags) {
     openStore().leave(entry.id(), entry.session());
     this.entries.remove(entry.id());
+    QueueSession session = this.sessions.get(entry.id());
+    if (session != null) {
+      send(session.player(), message, tags);
+    }
   }
 
   private void sendPositions() {
@@ -887,6 +935,10 @@ public final class QueueManager {
   private static Optional<String> currentServer(Player player) {
     return player.getCurrentServer()
         .map(connection -> connection.getServerInfo().getName().toLowerCase(Locale.ROOT));
+  }
+
+  private boolean isOnServerOf(Player player, String queue) {
+    return currentServer(player).filter(serversOf(queue)::contains).isPresent();
   }
 
   /** Returns the entry of a player, but not if it belongs to an earlier connection. */

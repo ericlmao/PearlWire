@@ -185,7 +185,7 @@ public final class LocalQueueStore implements QueueStore {
         positions.put(entry.member.id(), ++position);
       }
     }
-    return new QueueSnapshot("local", Set.copyOf(this.paused), this.entries.values().stream()
+    return new QueueSnapshot(false, Set.copyOf(this.paused), this.entries.values().stream()
         .filter(entry -> entry.state != State.AWAY)
         .map(entry -> describe(entry, positions.getOrDefault(entry.member.id(), 0)))
         .toList());

@@ -122,6 +122,8 @@ class PearlWireConfigurationTest {
       "queue.groups.lobby = []",
       "queue.groups.lobby = \"lobby-1\"",
       "queue.redis.port = 0",
+      "queue.display-names.kitpvp = \"§6KitPvP\"",
+      "queue.messages.left = \"§6Left\"",
       "queue.redis.network = \"a{b}\"",
   })
   void rejectsInvalidQueueSettings(String setting) {

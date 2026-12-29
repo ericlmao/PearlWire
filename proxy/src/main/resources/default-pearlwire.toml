@@ -71,6 +71,8 @@ message-interval = 10
 
 # Queues for several servers. Players are sent to the server with the fewest players. For example:
 #   lobby = ["lobby-1", "lobby-2"]
+# The servers also keep their own queues. To make players use the group, deny them
+# pearlwire.queue.join.lobby-1 and so on.
 [queue.groups]
 
 # Servers where players wait. A player who joins the server on the left joins the queue on the right.
@@ -78,8 +80,8 @@ message-interval = 10
 #   limbo = "lobby"
 [queue.waiting-servers]
 
-# The most players the queue fills a server with, if that is less than the limit of the server. For
-# example:
+# The most players the queue fills a server with, if that is less than the limit of the server. If the
+# server hides its player count, the proxy only counts its own players. For example:
 #   kitpvp = 80
 [queue.max-players]
 
@@ -101,8 +103,8 @@ tls = false
 network = "default"
 
 # The messages use the MiniMessage format: https://docs.papermc.io/adventure/minimessage/format/
-# An empty message is not sent. All messages can use <queue>, and most of them <position>, <size>,
-# <eta> and <status>.
+# An empty message is not sent. All messages except not-queued and unavailable can use <queue>. Those
+# to players in a queue can also use <position>, <size>, <eta> and <status>.
 [queue.messages]
 joined = "<green>You joined the queue for <white><queue></white>. You are <white>#<position></white> of <size>. <gray><click:run_command:'/leavequeue'><u>Leave</u></click>"
 resumed = "<green>You are back in the queue for <white><queue></white>. You are <white>#<position></white> of <size>."

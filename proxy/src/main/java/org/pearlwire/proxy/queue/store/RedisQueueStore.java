@@ -51,6 +51,10 @@ public final class RedisQueueStore implements QueueStore {
   private final List<String> keys;
   private final String proxy = UUID.randomUUID().toString();
   private @Nullable String scriptHash;
+  // What the last sync returned. This shows if Redis has lost data since.
+  private @Nullable String epoch;
+  private long revision;
+  private long lastSequence;
 
   /**
    * Creates a store. This doesn't connect to Redis yet.
@@ -94,7 +98,7 @@ public final class RedisQueueStore implements QueueStore {
   public QueueEntry join(QueueMember member, OptionalLong sequence) {
     return toEntry(run("join", member.id(), member.name(), member.session(), member.queue(),
         member.priority(), member.ignoresFull(),
-        sequence.isPresent() ? sequence.getAsLong() : ""));
+        sequence.isPresent() ? sequence.getAsLong() : "", this.lastSequence));
   }
 
   @Override
@@ -140,11 +144,19 @@ public final class RedisQueueStore implements QueueStore {
   @Override
   public QueueSnapshot sync(Duration grace) {
     List<?> result = (List<?>) run("sync", grace.toMillis(), UUID.randomUUID());
-    Set<String> paused = Set.copyOf(toStrings(result.get(1)));
-    List<QueueEntry> entries = ((List<?>) result.get(2)).stream()
+    String newEpoch = (String) result.get(0);
+    long newRevision = (Long) result.get(1);
+    final boolean isLost = this.epoch != null
+        && (!this.epoch.equals(newEpoch) || newRevision <= this.revision);
+    this.epoch = newEpoch;
+    this.revision = newRevision;
+    this.lastSequence = Math.max(this.lastSequence, (Long) result.get(2));
+
+    Set<String> paused = Set.copyOf(toStrings(result.get(3)));
+    List<QueueEntry> entries = ((List<?>) result.get(4)).stream()
         .map(RedisQueueStore::toEntry)
         .toList();
-    return new QueueSnapshot((String) result.get(0), paused, entries);
+    return new QueueSnapshot(isLost, paused, entries);
   }
 
   @Override
