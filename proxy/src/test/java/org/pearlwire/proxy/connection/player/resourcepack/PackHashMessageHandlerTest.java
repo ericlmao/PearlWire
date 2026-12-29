@@ -30,7 +30,9 @@ import static org.mockito.Mockito.when;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.server.ServerInfo;
 import com.velocitypowered.proxy.VelocityServer;
+import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
+import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.server.VelocityRegisteredServer;
 import com.velocitypowered.proxy.util.VelocityChannelRegistrar;
@@ -58,6 +60,7 @@ class PackHashMessageHandlerTest {
   private final VelocityServer server = mock(VelocityServer.class);
   private final VelocityServerConnection connection = mock(VelocityServerConnection.class);
   private final VelocityRegisteredServer registeredServer = mock(VelocityRegisteredServer.class);
+  private final MinecraftConnection backend = mock(MinecraftConnection.class);
   private final PackHashMessageHandler handler = new PackHashMessageHandler(server);
 
   @BeforeEach
@@ -67,6 +70,8 @@ class PackHashMessageHandlerTest {
     when(connection.getServer()).thenReturn(registeredServer);
     when(connection.getServerInfo())
         .thenReturn(new ServerInfo("survival", new InetSocketAddress("localhost", 25565)));
+    when(connection.ensureConnected()).thenReturn(backend);
+    when(backend.getState()).thenReturn(StateRegistry.PLAY);
     configure(true, true);
   }
 
@@ -103,6 +108,7 @@ class PackHashMessageHandlerTest {
   @Test
   void doesNothingWhenDisabled() {
     when(registeredServer.getPlayersConnected()).thenReturn(List.of(mock(Player.class)));
+    listen();
     for (boolean blockDuplicates : new boolean[] {true, false}) {
       configure(blockDuplicates, !blockDuplicates);
 
@@ -126,6 +132,7 @@ class PackHashMessageHandlerTest {
 
   @Test
   void greetsServerWhenFirstPlayerJoins() {
+    listen();
     joinWithPlayers(1);
     joinWithPlayers(2);
     verifyGreetings(1);
@@ -137,6 +144,7 @@ class PackHashMessageHandlerTest {
 
   @Test
   void greetsServerWithPlayersAfterItWasEnabled() {
+    listen();
     joinWithPlayers(1);
     configure(true, false);
     handler.onConfigurationLoad();
@@ -146,6 +154,33 @@ class PackHashMessageHandlerTest {
     joinWithPlayers(2);
     joinWithPlayers(3);
     verifyGreetings(2);
+  }
+
+  @Test
+  void onlyGreetsServersThatListen() {
+    when(registeredServer.getPlayersConnected()).thenReturn(List.of(mock(Player.class)));
+    process("minecraft:register", "other:channel\0nexo:proxy_handshake_2");
+    handler.onServerJoin(connection);
+    verifyGreetings(0);
+
+    process("minecraft:register", "other:channel\0nexo:proxy_handshake");
+    verifyGreetings(1);
+  }
+
+  @Test
+  void greetsServerThatRegistersDuringConfigurationAfterJoin() {
+    when(backend.getState()).thenReturn(StateRegistry.CONFIG);
+    process("minecraft:register", "nexo:proxy_handshake");
+    verifyGreetings(0);
+
+    joinWithPlayers(2);
+    verifyGreetings(1);
+  }
+
+  private void listen() {
+    when(backend.getState()).thenReturn(StateRegistry.CONFIG);
+    process("minecraft:register", "nexo:proxy_handshake");
+    when(backend.getState()).thenReturn(StateRegistry.PLAY);
   }
 
   private void joinWithPlayers(int players) {

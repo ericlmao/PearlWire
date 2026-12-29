@@ -23,8 +23,11 @@ import com.velocitypowered.api.proxy.messages.ChannelIdentifier;
 import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
+import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
+import com.velocitypowered.proxy.protocol.util.PluginMessageUtil;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.apache.logging.log4j.LogManager;
@@ -46,6 +49,8 @@ public final class PackHashMessageHandler {
       MinecraftChannelIdentifier.create("nexo", "proxy_handshake");
 
   private final VelocityServer server;
+  // The names of the servers that listen to the handshake, and of those that received it
+  private final Set<String> listeningServers = ConcurrentHashMap.newKeySet();
   private final Set<String> greetedServers = ConcurrentHashMap.newKeySet();
 
   public PackHashMessageHandler(VelocityServer server) {
@@ -65,12 +70,21 @@ public final class PackHashMessageHandler {
   }
 
   /**
-   * Tells a server that the proxy reads announcements. This happens when its first player from this
-   * proxy joins, because the server may have restarted since the last one left.
+   * Called when a player has joined a server.
    *
-   * @param connection the connection of the player who joined
+   * @param connection the connection of the player
    */
   public void onServerJoin(VelocityServerConnection connection) {
+    if (this.listeningServers.contains(connection.getServerInfo().getName())) {
+      greet(connection);
+    }
+  }
+
+  /**
+   * Tells a server that the proxy reads announcements. This happens again when the first player
+   * joins, because the server may have restarted since the last one left.
+   */
+  private void greet(VelocityServerConnection connection) {
     if (!isEnabled()) {
       return;
     }
@@ -81,16 +95,31 @@ public final class PackHashMessageHandler {
   }
 
   /**
-   * Reads a plugin message from a server if it is an announcement.
+   * Reads a plugin message from a server if it is an announcement or registers the channel of the
+   * handshake.
    *
    * @param packet the message
    * @param connection the connection to the server that sent it
    */
   public void process(PluginMessagePacket packet, VelocityServerConnection connection) {
-    if (!packet.getChannel().equals(PACK_HASH_CHANNEL.getId()) || !isEnabled()) {
-      return;
+    if (PluginMessageUtil.isRegister(packet)) {
+      onRegister(packet, connection);
+    } else if (packet.getChannel().equals(PACK_HASH_CHANNEL.getId()) && isEnabled()) {
+      onAnnouncement(packet, connection);
     }
+  }
 
+  private void onRegister(PluginMessagePacket packet, VelocityServerConnection connection) {
+    String[] channels = packet.content().toString(StandardCharsets.UTF_8).split("\0");
+    // Other servers may disconnect the player when they receive a message on an unknown channel
+    if (Arrays.asList(channels).contains(HANDSHAKE_CHANNEL.getId())
+        && this.listeningServers.add(connection.getServerInfo().getName())
+        && connection.ensureConnected().getState() == StateRegistry.PLAY) {
+      greet(connection);
+    }
+  }
+
+  private void onAnnouncement(PluginMessagePacket packet, VelocityServerConnection connection) {
     try {
       Announcement announcement = GSON.fromJson(
           packet.content().toString(StandardCharsets.UTF_8), Announcement.class);

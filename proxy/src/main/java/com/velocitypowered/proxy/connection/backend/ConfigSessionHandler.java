@@ -170,7 +170,7 @@ public class ConfigSessionHandler implements MinecraftSessionHandler {
           modifiedPack = true;
         }
         if (serverConn.getPlayer().resourcePackHandler().getDeduplicator()
-            .keepsPack(toSend, packet.getId(), serverConn)) {
+            .keepsPack(toSend, serverConn)) {
           // Do not apply a resource pack that has already been applied
           if (serverConn.getConnection() != null) {
             // We can technically skip these first 2 states, however, for conformity to normal state flow expectations...
@@ -181,7 +181,7 @@ public class ConfigSessionHandler implements MinecraftSessionHandler {
             serverConn.getConnection().write(new ResourcePackResponsePacket(
                 packet.getId(), packet.getHash(), PlayerResourcePackStatusEvent.Status.SUCCESSFUL));
           }
-          if (modifiedPack) {
+          if (modifiedPack && !server.getPearlWireConfiguration().resourcePacks().blockDuplicates()) {
             logger.warn("A plugin has tried to modify a ResourcePack provided by the backend server "
                     + "with a ResourcePack already applied, the applying of the resource pack will be skipped.");
           }

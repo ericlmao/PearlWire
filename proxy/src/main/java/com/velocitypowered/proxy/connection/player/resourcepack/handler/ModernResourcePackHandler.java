@@ -24,6 +24,7 @@ import com.velocitypowered.api.proxy.player.ResourcePackInfo;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
 import com.velocitypowered.proxy.connection.player.resourcepack.ResourcePackResponseBundle;
+import io.netty.channel.EventLoop;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedList;
@@ -92,6 +93,14 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
 
   @Override
   public void queueResourcePack(final @NotNull ResourcePackInfo info) {
+    // Plugins may call this from any thread, but the packets must be in the order of the changes
+    final EventLoop eventLoop = player.getConnection().eventLoop();
+    if (!eventLoop.inEventLoop()) {
+      eventLoop.execute(() -> queueResourcePack(info));
+      return;
+    }
+
+    deduplicator.beforeQueue(info.getId());
     final List<ResourcePackInfo> outstandingResourcePacks =
         this.outstandingResourcePacks.get(info.getId());
     outstandingResourcePacks.add(info);

@@ -159,6 +159,8 @@ class BackendResourcePackTest {
     channel.runPendingTasks();
     channel.advanceTimeBy(2, TimeUnit.SECONDS);
 
+    handler.handle(new PluginMessagePacket("minecraft:register",
+        Unpooled.copiedBuffer("nexo:proxy_handshake", StandardCharsets.UTF_8)));
     handler.activated();
     verify(serverConnection).sendPluginMessage(
         MinecraftChannelIdentifier.create("nexo", "proxy_handshake"), new byte[0]);
