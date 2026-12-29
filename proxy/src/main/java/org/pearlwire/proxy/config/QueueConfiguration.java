@@ -18,16 +18,10 @@
 package org.pearlwire.proxy.config;
 
 import com.electronwill.nightconfig.core.Config;
-import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import java.time.Duration;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.function.Function;
 import java.util.regex.Pattern;
-import net.kyori.adventure.text.minimessage.MiniMessage;
-import net.kyori.adventure.text.minimessage.ParsingException;
 
 /**
  * The {@code queue} section of {@code pearlwire.toml}. The names of queues and servers are in lower
@@ -77,7 +71,6 @@ public record QueueConfiguration(
   /** The highest priority that {@code max-priority} can have. */
   public static final int PRIORITY_LIMIT = 1000;
 
-  private static final int MAX_SECONDS = 24 * 60 * 60;
   private static final Pattern COMMAND = Pattern.compile("[^\\s/]+");
 
   /**
@@ -91,7 +84,7 @@ public record QueueConfiguration(
    */
   static QueueConfiguration read(Config config, Config defaults,
       Map<String, String> environment) {
-    Reader reader = new Reader(config, defaults, environment);
+    SectionReader reader = new SectionReader("queue", config, defaults, environment);
     return new QueueConfiguration(
         reader.get("enabled"),
         reader.get("require-permission"),
@@ -107,10 +100,11 @@ public record QueueConfiguration(
         reader.seconds("message-interval"),
         readCommands(reader),
         reader.table("groups", QueueConfiguration::readGroup),
-        reader.table("waiting-servers", QueueConfiguration::lowerCase),
+        reader.table("waiting-servers", SectionReader::lowerCase),
         reader.table("max-players", 
-            value -> toInteger("queue.max-players", value, 0, Integer.MAX_VALUE)),
-        reader.table("display-names", value -> toMiniMessage("display-names", value)),
+            value -> SectionReader.toInteger("queue.max-players", value, 0, Integer.MAX_VALUE)),
+        reader.table("display-names",
+            value -> SectionReader.toMiniMessage("queue.display-names", value)),
         new Redis(
             reader.get("redis.enabled"),
             reader.get("redis.host"),
@@ -123,8 +117,8 @@ public record QueueConfiguration(
         reader.messages());
   }
 
-  private static Map<String, String> readCommands(Reader reader) {
-    Map<String, String> commands = reader.table("commands", QueueConfiguration::lowerCase);
+  private static Map<String, String> readCommands(SectionReader reader) {
+    Map<String, String> commands = reader.table("commands", SectionReader::lowerCase);
     for (String command : commands.keySet()) {
       if (!COMMAND.matcher(command).matches()) {
         throw new IllegalArgumentException("queue.commands contains \"" + command
@@ -138,10 +132,10 @@ public record QueueConfiguration(
     if (!(value instanceof List<?> servers) || servers.isEmpty()) {
       throw new IllegalArgumentException("Every group in queue.groups needs a list of servers");
     }
-    return servers.stream().map(QueueConfiguration::lowerCase).distinct().toList();
+    return servers.stream().map(SectionReader::lowerCase).distinct().toList();
   }
 
-  private static String readNetwork(Reader reader) {
+  private static String readNetwork(SectionReader reader) {
     String network = reader.get("redis.network");
     // The keys of the network have its name in braces
     if (network.isBlank() || network.contains("{") || network.contains("}")) {
@@ -149,29 +143,6 @@ public record QueueConfiguration(
           reader.source("redis.network") + " can't be empty or contain braces");
     }
     return network;
-  }
-
-  private static String lowerCase(Object value) {
-    return value.toString().toLowerCase(Locale.ROOT);
-  }
-
-  private static String toMiniMessage(String name, Object value) {
-    try {
-      MiniMessage.miniMessage().deserialize(value.toString());
-      return value.toString();
-    } catch (ParsingException e) {
-      throw new IllegalArgumentException(
-          "queue." + name + " is not valid MiniMessage: " + e.getMessage(), e);
-    }
-  }
-
-  private static int toInteger(String source, Object value, int min, int max) {
-    if (!(value instanceof Number number) || number.doubleValue() != Math.rint(number.doubleValue())
-        || number.doubleValue() < min || number.doubleValue() > max) {
-      throw new IllegalArgumentException(
-          source + " has to be a whole number from " + min + " to " + max);
-    }
-    return number.intValue();
   }
 
   /**
@@ -193,104 +164,6 @@ public record QueueConfiguration(
     public String toString() {
       return "Redis[enabled=" + this.enabled + ", host=" + this.host + ", port=" + this.port
           + ", database=" + this.database + ", tls=" + this.tls + ", network=" + this.network + "]";
-    }
-  }
-
-  private record Reader(Config config, Config defaults, Map<String, String> environment) {
-
-    private static final String REDIS = "redis.";
-
-    private <T> T get(String name) {
-      String path = "queue." + name;
-      T defaultValue = this.defaults.get(path);
-      if (isInEnvironment(name)) {
-        @SuppressWarnings("unchecked") // The value has the type of the default value
-        T value = (T) parseVariable(variable(name), defaultValue);
-        return value;
-      }
-      T value = this.config.getOrElse(path, defaultValue);
-      if (!(defaultValue instanceof Number)
-          && !kindOf(defaultValue).isInstance(value)) {
-        throw new IllegalArgumentException(path + " has the wrong type, use a value like "
-            + defaultValue);
-      }
-      return value;
-    }
-
-    private Object parseVariable(String variable, Object defaultValue) {
-      String value = this.environment.get(variable);
-      if (defaultValue instanceof Boolean) {
-        return switch (value.strip().toLowerCase(Locale.ROOT)) {
-          case "true" -> true;
-          case "false" -> false;
-          default -> throw new IllegalArgumentException(variable + " has to be true or false");
-        };
-      }
-      if (defaultValue instanceof Number) {
-        try {
-          return Integer.valueOf(value.strip());
-        } catch (NumberFormatException e) {
-          throw new IllegalArgumentException(variable + " has to be a whole number", e);
-        }
-      }
-      return value;
-    }
-
-    /** Checks if an environment variable replaces a setting. Empty variables don't. */
-    private boolean isInEnvironment(String name) {
-      return name.startsWith(REDIS) && !this.environment.getOrDefault(variable(name), "").isEmpty();
-    }
-
-    private static String variable(String name) {
-      return "PEARLWIRE_QUEUE_" + name.replace('.', '_').toUpperCase(Locale.ROOT);
-    }
-
-    /** Returns the name of the environment variable or setting that has the value. */
-    private String source(String name) {
-      return isInEnvironment(name) ? variable(name) : "queue." + name;
-    }
-
-    private static Class<?> kindOf(Object value) {
-      return value instanceof List ? List.class : value.getClass();
-    }
-
-    private int integer(String name, int min, int max) {
-      return toInteger(source(name), get(name), min, max);
-    }
-
-    private Duration seconds(String name) {
-      Object value = get(name);
-      if (!(value instanceof Number number)
-          || !(number.doubleValue() >= 0 && number.doubleValue() <= MAX_SECONDS)) {
-        throw new IllegalArgumentException(
-            "queue." + name + " has to be a number of seconds from 0 to " + MAX_SECONDS);
-      }
-      return Duration.ofMillis(Math.round(number.doubleValue() * 1000));
-    }
-
-    private List<String> lowerCaseList(String name) {
-      List<?> values = get(name);
-      return values.stream().map(QueueConfiguration::lowerCase).toList();
-    }
-
-    private <T> Map<String, T> table(String name, Function<Object, T> parser) {
-      Object section = this.config.get("queue." + name);
-      Map<String, T> table = new LinkedHashMap<>();
-      if (section instanceof UnmodifiableConfig entries) {
-        entries.valueMap().forEach((key, value) -> table.put(lowerCase(key), parser.apply(value)));
-      } else if (section != null) {
-        throw new IllegalArgumentException("queue." + name + " has to be a table");
-      }
-      return Map.copyOf(table);
-    }
-
-    private Map<String, String> messages() {
-      Map<String, String> messages = new LinkedHashMap<>();
-      UnmodifiableConfig defaultMessages = this.defaults.get("queue.messages");
-      for (String name : defaultMessages.valueMap().keySet()) {
-        messages.put(name, toMiniMessage("messages." + name, get("messages." + name)));
-      }
-      return Map.copyOf(messages);
     }
   }
 }

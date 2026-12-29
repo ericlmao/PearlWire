@@ -96,7 +96,7 @@ class BackendResourcePackTest {
     when(server.getChannelRegistrar()).thenReturn(new VelocityChannelRegistrar());
     when(server.getPearlWireConfiguration()).thenReturn(
         new PearlWireConfiguration(new PearlWireConfiguration.ResourcePacks(true, true), null,
-            null));
+            null, null));
     PackHashMessageHandler messageHandler = new PackHashMessageHandler(server);
     messageHandler.onConfigurationLoad();
     when(server.getPackHashMessageHandler()).thenReturn(messageHandler);

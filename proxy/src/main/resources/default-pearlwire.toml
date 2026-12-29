@@ -30,6 +30,24 @@ servers = []
 #   "RANDOM" - any server that is online, no matter how many players it has
 strategy = "LEAST_FULL"
 
+[server-notifier]
+# Should players with the permission pearlwire.server-notifier get a message when a server goes offline
+# or comes online? Nobody has the permission by default. The proxy pings all servers to find out.
+enabled = true
+
+# How many seconds to wait between two pings of a server.
+check-interval = 5
+
+# How many pings in a row have to fail before a server counts as offline. With 1, a single lost ping
+# is enough. Servers that restart faster than this are not reported.
+failed-checks = 2
+
+# The messages use the MiniMessage format: https://docs.papermc.io/adventure/minimessage/format/
+# They can use <server>. An empty message is not sent.
+[server-notifier.messages]
+online = "<dark_gray>[<green>+</green>]</dark_gray> <white><server></white> <green>is now online."
+offline = "<dark_gray>[<red>-</red>]</dark_gray> <white><server></white> <red>has gone offline."
+
 [queue]
 # Should players be able to queue for servers? They wait in the queue with "/queue <server>" until it
 # is their turn, and also while the server is full, offline or restarting. "/leavequeue" leaves the

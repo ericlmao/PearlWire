@@ -34,9 +34,11 @@ import java.util.Map;
  * @param resourcePacks the {@code resource-packs} section
  * @param loadBalancing the {@code load-balancing} section
  * @param queue the {@code queue} section
+ * @param serverNotifier the {@code server-notifier} section
  */
 public record PearlWireConfiguration(ResourcePacks resourcePacks,
-    LoadBalancingConfiguration loadBalancing, QueueConfiguration queue) {
+    LoadBalancingConfiguration loadBalancing, QueueConfiguration queue,
+    ServerNotifierConfiguration serverNotifier) {
 
   /** Where the proxy reads its configuration from. */
   public static final Path PATH = Path.of("pearlwire.toml");
@@ -76,10 +78,11 @@ public record PearlWireConfiguration(ResourcePacks resourcePacks,
         .sync()
         .build()) {
       config.load();
+      Config defaultConfig = TomlFormat.instance().createParser().parse(defaultText);
       configuration = new PearlWireConfiguration(ResourcePacks.read(config),
           LoadBalancingConfiguration.read(config),
-          QueueConfiguration.read(config, TomlFormat.instance().createParser().parse(defaultText),
-              environment));
+          QueueConfiguration.read(config, defaultConfig, environment),
+          ServerNotifierConfiguration.read(config, defaultConfig));
     }
     ConfigurationUpdater.update(path, defaultText);
     return configuration;
