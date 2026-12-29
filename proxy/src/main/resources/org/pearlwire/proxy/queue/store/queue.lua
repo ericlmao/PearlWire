@@ -18,7 +18,7 @@ local SCAN_BATCH = 50
 -- If a proxy doesn't send its player who is next after this time, pass over all its players in the
 -- queue for a while. It may not be able to reach the server.
 local CLAIM_TIMEOUT = 3000
-local CLAIM_RETRY = 10000
+local CLAIM_RETRY = 30000
 -- The counts of players on a server are never older than this
 local MAX_COUNT_AGE = 60000
 
@@ -33,7 +33,9 @@ local PAUSED = prefix .. 'paused' -- set: queue
 local LAST_SENT = prefix .. 'last-sent' -- hash: queue -> time
 local SEQUENCE = prefix .. 'sequence'
 local EPOCH = prefix .. 'epoch' -- changes when all data is lost
-local REVISION = prefix .. 'revision' -- goes back when Redis restores an old backup
+-- How often the proxy has synced. This goes back when Redis restores an old backup.
+local REVISION = prefix .. 'revision:' .. proxy
+local REVISION_EXPIRY = 24 * 60 * 60 * 1000
 
 -- sorted set: player -> score
 local function waiting_key(queue)
@@ -233,7 +235,11 @@ function operations.fail(id, session, delay, counts)
   if counts == 'true' then
     entry.attempts = entry.attempts + 1
   end
-  entry.retry_at = now + tonumber(delay)
+  local retry_at = now + tonumber(delay)
+  if counts ~= 'true' then
+    retry_at = math.max(retry_at, entry.retry_at or 0)
+  end
+  entry.retry_at = retry_at
   set_waiting(id, entry, proxy)
   return entry.attempts
 end
@@ -302,13 +308,19 @@ function operations.dispatch(queue, interval, timeout, ...)
   for _, owner in ipairs(redis.call('ZRANGE', skipped_key(queue), 0, -1)) do
     skipped[owner] = true
   end
+  skipped[proxy] = nil
 
+  -- Goes on after a player of another proxy, so that the time of all proxies in front runs at once
+  local is_blocked = false
   for start = 0, SCAN_LIMIT - 1, SCAN_BATCH do
     local ids = redis.call('ZRANGE', candidates, start, start + SCAN_BATCH - 1)
     for _, id in ipairs(ids) do
       local entry = load(id)
       if entry and (entry.retry_at or 0) <= now and not skipped[entry.proxy] then
         if entry.proxy == proxy then
+          if is_blocked then
+            return false
+          end
           local expiry = now + tonumber(timeout)
           redis.call('ZREM', waiting_key(queue), id)
           redis.call('ZREM', full_key(queue), id)
@@ -319,9 +331,8 @@ function operations.dispatch(queue, interval, timeout, ...)
           entry.server = server
           save(id, entry)
           return { id, server }
-        elseif not is_unclaimed(queue, entry.proxy) then
-          return false
         end
+        is_blocked = not is_unclaimed(queue, entry.proxy) or is_blocked
         skipped[entry.proxy] = true
       end
     end
@@ -367,8 +378,10 @@ function operations.sync(grace, epoch)
       redis.call('SREM', players_key(proxy), id)
     end
   end
+  local revision = redis.call('INCR', REVISION)
+  redis.call('PEXPIRE', REVISION, REVISION_EXPIRY)
   return {
-    redis.call('GET', EPOCH), redis.call('INCR', REVISION),
+    redis.call('GET', EPOCH), revision,
     tonumber(redis.call('GET', SEQUENCE) or '0'), redis.call('SMEMBERS', PAUSED), entries
   }
 end

@@ -98,6 +98,7 @@ public interface QueueStore extends AutoCloseable {
 
   /**
    * Makes a player wait again who could not be sent. Does nothing if the entry has another session.
+   * If this was not an attempt to connect, a longer delay from an earlier one stays.
    *
    * @param player the ID of the player
    * @param session the session of the player

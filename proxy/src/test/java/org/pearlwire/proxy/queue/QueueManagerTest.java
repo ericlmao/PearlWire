@@ -52,9 +52,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicReference;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,6 +64,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pearlwire.proxy.config.PearlWireConfiguration;
 import org.pearlwire.proxy.queue.store.LocalQueueStore;
+import org.pearlwire.proxy.queue.store.QueueSnapshot;
 import org.pearlwire.proxy.queue.store.QueueStore;
 import org.pearlwire.proxy.queue.store.QueueStoreException;
 
@@ -91,6 +94,8 @@ class QueueManagerTest {
       new VelocityCommandManager(new MockEventManager(), new FakePluginManager());
   private long now = 100_000;
   private boolean broken;
+  private String brokenOperation = "";
+  private boolean lost;
   private QueueManager manager;
 
   @BeforeEach
@@ -125,14 +130,24 @@ class QueueManagerTest {
     this.manager.reload();
   }
 
-  /** Creates a store that fails while {@link #broken} is set. */
+  /**
+   * Creates a store that fails while {@link #broken} is set, and loses all data when {@link #lost}
+   * is set.
+   */
   private QueueStore store() {
-    LocalQueueStore store = new LocalQueueStore(() -> this.now);
+    AtomicReference<QueueStore> store =
+        new AtomicReference<>(new LocalQueueStore(() -> this.now));
     return mock(QueueStore.class, call -> {
-      if (this.broken) {
+      String operation = call.getMethod().getName();
+      if (this.broken || operation.equals(this.brokenOperation)) {
         throw new QueueStoreException("broken", null);
       }
-      return call.getMethod().invoke(store, call.getArguments());
+      if (this.lost && operation.equals("sync")) {
+        this.lost = false;
+        store.set(new LocalQueueStore(() -> this.now));
+        return new QueueSnapshot(true, Set.of(), List.of());
+      }
+      return call.getMethod().invoke(store.get(), call.getArguments());
     });
   }
 
@@ -444,6 +459,28 @@ class QueueManagerTest {
     assertEquals(List.of(), alice.requests);
     assertEquals(List.of("KitPvP"), bob.requests);
     assertEquals(1, dave.requests.size());
+  }
+
+  @Test
+  void restoresLostPlayersEvenIfItFailsAtFirst() {
+    this.manager.setPaused("kitpvp", true);
+    advance(Duration.ofSeconds(1));
+    TestPlayer alice = connect("Alice");
+    TestPlayer bob = connect("Bob");
+    this.manager.join(alice.player, "kitpvp");
+    this.manager.join(bob.player, "kitpvp");
+
+    this.lost = true;
+    this.brokenOperation = "join";
+    advance(Duration.ofSeconds(2));
+    this.brokenOperation = "";
+    advance(Duration.ofSeconds(10));
+
+    assertTrue(alice.isQueued());
+    assertTrue(alice.lastMessage().contains("#1 of 2"), alice.lastMessage());
+    assertTrue(bob.isQueued());
+    assertTrue(bob.lastMessage().endsWith("Paused"), bob.lastMessage());
+    assertEquals(List.of(), bob.requests);
   }
 
   @Test

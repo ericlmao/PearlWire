@@ -216,6 +216,17 @@ abstract class QueueStoreContract {
   }
 
   @Test
+  void keepsLongerDelay() throws InterruptedException {
+    join(this.alice, 0);
+    dispatch(NONE);
+    store().fail(this.alice, "session", LONG, true);
+    store().fail(this.alice, "session", NONE, false);
+    advance(SHORT);
+
+    assertEquals(Optional.empty(), dispatch(NONE));
+  }
+
+  @Test
   void waitsAgainAfterTimeout() throws InterruptedException {
     join(this.alice, 0);
     assertTrue(store().dispatch("game", ONLINE, NONE, SHORT).isPresent());

@@ -107,6 +107,10 @@ public final class QueueManager {
   private @Nullable QueueConfiguration storeConfiguration;
   private @Nullable QueueStore store;
   private boolean isNewStore;
+  // Whether the players of this proxy have to be restored after the store has lost data
+  private boolean isRestoring;
+  // Whether queues may have been removed from the configuration
+  private boolean isReloaded;
   private boolean available;
   private long nextSync;
   private long nextUpdate;
@@ -442,12 +446,11 @@ public final class QueueManager {
   }
 
   private void reloadStore(QueueConfiguration settings) {
+    this.isReloaded = true;
     QueueConfiguration old = this.storeConfiguration;
     if (old != null && old.enabled() == settings.enabled() && old.redis().equals(settings.redis())) {
       if (this.available) {
-        List.copyOf(this.entries.values()).stream()
-            .filter(entry -> findQueue(entry.queue()).isEmpty())
-            .forEach(entry -> remove(entry, QueueMessage.REMOVED, describe(entry)));
+        sync();
       }
       return;
     }
@@ -466,6 +469,7 @@ public final class QueueManager {
     }
     this.store = settings.enabled() ? this.storeFactory.apply(settings) : null;
     this.isNewStore = true;
+    this.isRestoring = false;
     this.paused = Set.of();
     this.available = this.store != null;
     this.nextSync = this.clock.getAsLong();
@@ -514,10 +518,13 @@ public final class QueueManager {
       this.available = true;
       logger.info("The server queues are available again.");
     }
-    if (snapshot.isLost() || (this.isNewStore && !this.entries.isEmpty())) {
+    this.isRestoring |= snapshot.isLost() || (this.isNewStore && !this.entries.isEmpty());
+    if (this.isRestoring) {
+      // If this fails, the next sync tries again
       restore(current, snapshot);
       snapshot = current.sync(grace);
     }
+    this.isRestoring = false;
     this.isNewStore = false;
     this.paused = snapshot.paused();
 
@@ -552,8 +559,13 @@ public final class QueueManager {
     this.entries.clear();
     this.entries.putAll(found);
 
+    if (this.isReloaded) {
+      found.values().stream().filter(entry -> findQueue(entry.queue()).isEmpty())
+          .forEach(entry -> remove(entry, QueueMessage.REMOVED, describe(entry)));
+      this.isReloaded = false;
+    }
     // The store may not have been available when a player reached a server
-    found.values().forEach(this::settle);
+    List.copyOf(this.entries.values()).forEach(this::settle);
     for (QueueSession session : this.sessions.values()) {
       if (session.player().isActive() && currentServer(session.player()).isPresent()) {
         resume(session);

@@ -178,8 +178,15 @@ class RedisQueueStoreTest extends QueueStoreContract {
 
   @Test
   void passesOverPlayersThatTheirProxyDoesNotSend() throws InterruptedException {
-    for (int i = 0; i < 60; i++) {
-      this.other.join(member(UUID.randomUUID(), 0), OptionalLong.empty());
+    List<RedisQueueStore> proxies = new ArrayList<>(List.of(this.other));
+    for (int i = 0; i < 6; i++) {
+      proxies.add(create());
+    }
+    for (RedisQueueStore proxy : proxies) {
+      proxy.sync(LONG);
+      for (int i = 0; i < 20; i++) {
+        proxy.join(member(UUID.randomUUID(), 0), OptionalLong.empty());
+      }
     }
     join(this.alice, 0);
     join(this.bob, 0);
@@ -191,11 +198,13 @@ class RedisQueueStoreTest extends QueueStoreContract {
       Thread.sleep(100);
     }
     assertEquals(Optional.of(this.alice), sent);
-    assertTrue(System.nanoTime() - start > Duration.ofSeconds(3).toNanos());
+    Duration passed = Duration.ofNanos(System.nanoTime() - start);
+    assertTrue(passed.toMillis() > 3000 && passed.toMillis() < 6000, passed.toString());
 
     // The other proxy can send its players again
     assertTrue(this.other.dispatch("game", ONLINE, NONE, LONG).isPresent());
     assertEquals(Optional.empty(), dispatch(NONE));
+    proxies.stream().skip(1).forEach(RedisQueueStore::close);
   }
 
   @Test
@@ -206,7 +215,7 @@ class RedisQueueStoreTest extends QueueStoreContract {
     assertFalse(this.store.sync(LONG).isLost());
 
     // Redis was restored from a backup
-    this.client.set(this.prefix + "revision", "1");
+    this.client.keys(this.prefix + "revision:*").forEach(key -> this.client.set(key, "0"));
     assertTrue(this.store.sync(LONG).isLost());
     assertFalse(this.store.sync(LONG).isLost());
   }

@@ -161,7 +161,8 @@ public final class LocalQueueStore implements QueueStore {
     if (counts) {
       entry.attempts++;
     }
-    entry.retryAt = this.clock.getAsLong() + delay.toMillis();
+    long retryAt = this.clock.getAsLong() + delay.toMillis();
+    entry.retryAt = counts ? retryAt : Math.max(retryAt, entry.retryAt);
     setWaiting(entry);
     return OptionalInt.of(entry.attempts);
   }
