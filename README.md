@@ -65,9 +65,13 @@ public class ExampleLoader implements PluginLoader {
 }
 ```
 
+These options are not part of Velocity's API. Run
+`./gradlew :velocity-api:publishToMavenLocal` to install PearlWire's API, then
+use it from `mavenLocal()` as `com.velocitypowered:velocity-api`.
+
 A plugin and the plugins that depend on it can use its libraries. PearlWire
-stores them in the `libraries` directory. It downloads the ones in `@Plugin` from
-Google's Maven Central mirror. To use another mirror, set the
+stores them in the `libraries` directory. It uses
+Google's mirror instead of Maven Central. To use another mirror, set the
 `PEARLWIRE_DEFAULT_CENTRAL_REPOSITORY` environment variable to its URL.
 
 ## License

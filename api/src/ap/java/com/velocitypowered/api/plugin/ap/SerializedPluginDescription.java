@@ -113,7 +113,7 @@ public final class SerializedPluginDescription {
   }
 
   public @Nullable String getLoader() {
-    return loader;
+    return Strings.emptyToNull(loader);
   }
 
   public List<String> getLibraries() {

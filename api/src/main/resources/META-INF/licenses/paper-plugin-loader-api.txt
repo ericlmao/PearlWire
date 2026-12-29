@@ -5,7 +5,7 @@ Owen1212055 and used under the MIT License below:
   PluginLoader, PluginClasspathBuilder, PluginProviderContext,
   library.ClassPathLibrary, library.LibraryLoadingException,
   library.LibraryStore, library.impl.JarLibrary,
-  library.impl.MavenLibraryResolver
+  library.impl.MavenLibraryResolver (names and documentation only)
 
 Copyright (c) Owen1212055 and Paper contributors
 

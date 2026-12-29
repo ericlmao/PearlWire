@@ -18,18 +18,26 @@
 package org.pearlwire.proxy.plugin.loader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.velocitypowered.api.plugin.InvalidPluginException;
 import com.velocitypowered.api.plugin.PluginDescription;
 import com.velocitypowered.api.plugin.ap.PluginAnnotationProcessor;
+import com.velocitypowered.api.plugin.ap.SerializedPluginDescription;
 import com.velocitypowered.api.proxy.ProxyServer;
+import com.velocitypowered.proxy.VelocityServer;
+import com.velocitypowered.proxy.command.VelocityCommandManager;
+import com.velocitypowered.proxy.event.VelocityEventManager;
 import com.velocitypowered.proxy.plugin.PluginClassLoader;
+import com.velocitypowered.proxy.plugin.VelocityPluginManager;
 import com.velocitypowered.proxy.plugin.loader.VelocityPluginContainer;
 import com.velocitypowered.proxy.plugin.loader.java.JavaPluginLoader;
 import java.io.IOException;
@@ -142,6 +150,58 @@ class PluginLoaderTest {
     assertEquals(library, transitive.getClassLoader().loadClass("library.Library"));
     assertThrows(ClassNotFoundException.class,
         () -> unrelated.getClassLoader().loadClass("library.Library"));
+  }
+
+  @Test
+  void providedAndOptionalDependenciesShareLibraries() throws Exception {
+    compile("library", LIBRARY);
+    Class<?> owner = load(compile("owner", pluginWithLoader("owner", "",
+        "builder.addLibrary(new JarLibrary(%s));".formatted(path("library")))
+        .replace("id = \"owner\"", "id = \"owner\", provides = \"alias\"")));
+    Class<?> dependent = load(compile("dependent", plainPlugin("dependent", "alias")
+        .replace("id = \"alias\"", "id = \"alias\", optional = true")));
+
+    assertEquals(owner.getClassLoader().loadClass("library.Library"),
+        dependent.getClassLoader().loadClass("library.Library"));
+  }
+
+  @Test
+  void otherPluginsLoadAfterFailingLoader() throws Exception {
+    compile("broken", pluginWithLoader("broken", "", "throw new IllegalStateException();"));
+    compile("working", plainPlugin("working", ""));
+    VelocityServer server = Mockito.mock(VelocityServer.class);
+    VelocityPluginManager manager = new VelocityPluginManager(server);
+    Mockito.when(server.getPluginManager()).thenReturn(manager);
+    Mockito.when(server.getEventManager()).thenReturn(Mockito.mock(VelocityEventManager.class));
+    Mockito.when(server.getCommandManager())
+        .thenReturn(Mockito.mock(VelocityCommandManager.class));
+
+    manager.loadPlugins(directory);
+
+    assertFalse(manager.isLoaded("broken"));
+    openLoaders.add(assertInstanceOf(PluginClassLoader.class, manager.getPlugin("working")
+        .orElseThrow().getInstance().orElseThrow().getClass().getClassLoader()));
+  }
+
+  @Test
+  void emptyLoaderMeansNone() {
+    SerializedPluginDescription description = new Gson().fromJson(
+        "{\"id\":\"empty\",\"main\":\"Main\",\"loader\":\"\"}",
+        SerializedPluginDescription.class);
+
+    assertNull(description.getLoader());
+    assertEquals(List.of(), description.getLibraries());
+  }
+
+  @Test
+  void processorRejectsUnknownLoader() {
+    IllegalStateException error = assertThrows(IllegalStateException.class,
+        () -> compile("unknown", """
+            package unknown;
+            @com.velocitypowered.api.plugin.Plugin(id = "unknown", loader = Missing.class)
+            public class Main {}
+            """));
+    assertTrue(error.getMessage().contains("Can't find the plugin loader"), error.getMessage());
   }
 
   @Test

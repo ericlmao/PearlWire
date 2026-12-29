@@ -13,24 +13,21 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.apache.maven.repository.internal.MavenRepositorySystemUtils;
+import org.checkerframework.checker.nullness.qual.Nullable;
 import org.eclipse.aether.DefaultRepositorySystemSession;
 import org.eclipse.aether.RepositorySystem;
 import org.eclipse.aether.collection.CollectRequest;
-import org.eclipse.aether.connector.basic.BasicRepositoryConnectorFactory;
 import org.eclipse.aether.graph.Dependency;
-import org.eclipse.aether.impl.DefaultServiceLocator;
 import org.eclipse.aether.repository.LocalRepository;
 import org.eclipse.aether.repository.RemoteRepository;
 import org.eclipse.aether.repository.RepositoryPolicy;
 import org.eclipse.aether.resolution.ArtifactResult;
 import org.eclipse.aether.resolution.DependencyRequest;
 import org.eclipse.aether.resolution.DependencyResolutionException;
-import org.eclipse.aether.resolution.DependencyResult;
-import org.eclipse.aether.spi.connector.RepositoryConnectorFactory;
-import org.eclipse.aether.spi.connector.transport.TransporterFactory;
+import org.eclipse.aether.supplier.RepositorySystemSupplier;
 import org.eclipse.aether.transfer.AbstractTransferListener;
 import org.eclipse.aether.transfer.TransferEvent;
-import org.eclipse.aether.transport.http.HttpTransporterFactory;
+import org.eclipse.aether.transfer.TransferResource;
 import org.pearlwire.api.plugin.loader.library.ClassPathLibrary;
 import org.pearlwire.api.plugin.loader.library.LibraryLoadingException;
 import org.pearlwire.api.plugin.loader.library.LibraryStore;
@@ -75,8 +72,8 @@ public class MavenLibraryResolver implements ClassPathLibrary {
   private static final Path LIBRARIES_DIRECTORY = Path.of("libraries");
   private static final Logger LOGGER = LoggerFactory.getLogger("MavenLibraryResolver");
 
-  private final RepositorySystem repository;
-  private final DefaultRepositorySystemSession session;
+  private final Path librariesDirectory;
+  private final String centralMirror;
   private final List<RemoteRepository> repositories = new ArrayList<>();
   private final List<Dependency> dependencies = new ArrayList<>();
 
@@ -90,30 +87,12 @@ public class MavenLibraryResolver implements ClassPathLibrary {
    * {@link org.pearlwire.api.plugin.loader.PluginClasspathBuilder}.</p>
    */
   public MavenLibraryResolver() {
-    this(LIBRARIES_DIRECTORY);
+    this(LIBRARIES_DIRECTORY, MAVEN_CENTRAL_DEFAULT_MIRROR);
   }
 
-  @SuppressWarnings("deprecation") // Resolver 1.x has no other way to do this without a DI container
-  MavenLibraryResolver(Path librariesDirectory) {
-    DefaultServiceLocator locator = MavenRepositorySystemUtils.newServiceLocator();
-    locator.addService(RepositoryConnectorFactory.class, BasicRepositoryConnectorFactory.class);
-    locator.addService(TransporterFactory.class, HttpTransporterFactory.class);
-
-    this.repository = locator.getService(RepositorySystem.class);
-    this.session = MavenRepositorySystemUtils.newSession();
-
-    this.session.setSystemProperties(System.getProperties());
-    this.session.setChecksumPolicy(RepositoryPolicy.CHECKSUM_POLICY_FAIL);
-    this.session.setLocalRepositoryManager(this.repository.newLocalRepositoryManager(this.session,
-        new LocalRepository(librariesDirectory.toFile())));
-    this.session.setTransferListener(new AbstractTransferListener() {
-      @Override
-      public void transferInitiated(TransferEvent event) {
-        LOGGER.info("Downloading {}{}", event.getResource().getRepositoryUrl(),
-            event.getResource().getResourceName());
-      }
-    });
-    this.session.setReadOnly();
+  MavenLibraryResolver(Path librariesDirectory, String centralMirror) {
+    this.librariesDirectory = librariesDirectory;
+    this.centralMirror = centralMirror;
   }
 
   /**
@@ -132,14 +111,18 @@ public class MavenLibraryResolver implements ClassPathLibrary {
    * Adds the provided repository to the library resolver. The order in which these are added does
    * matter, as dependency resolving will start at the first added repository.
    *
+   * <p>Maven Central is replaced with {@link #MAVEN_CENTRAL_DEFAULT_MIRROR}. This also applies to
+   * libraries of other repositories that need libraries from Maven Central.</p>
+   *
    * @param remoteRepository the configuration that defines the maven repository this library resolver
    *                         should fetch dependencies from
    */
   public void addRepository(RemoteRepository remoteRepository) {
-    if (MAVEN_CENTRAL_HOSTS.contains(remoteRepository.getHost().toLowerCase(Locale.ROOT))) {
-      LOGGER.warn("A plugin downloads libraries straight from Maven Central ({}), which its terms "
-              + "don't allow. Its author should use MavenLibraryResolver.MAVEN_CENTRAL_DEFAULT_MIRROR.",
-          remoteRepository.getUrl(), new Throwable("Repository added here"));
+    if (findMirror(remoteRepository) != null) {
+      LOGGER.warn("A plugin uses Maven Central ({}), whose terms don't allow servers to download "
+              + "libraries from it. Using {} instead. The plugin's author should use "
+              + "MavenLibraryResolver.MAVEN_CENTRAL_DEFAULT_MIRROR.",
+          remoteRepository.getUrl(), this.centralMirror, new Throwable("Repository added here"));
     }
     this.repositories.add(remoteRepository);
   }
@@ -152,22 +135,54 @@ public class MavenLibraryResolver implements ClassPathLibrary {
    */
   @Override
   public void register(LibraryStore store) throws LibraryLoadingException {
-    List<RemoteRepository> resolutionRepositories =
-        this.repository.newResolutionRepositories(this.session, this.repositories);
-    CollectRequest collectRequest =
-        new CollectRequest((Dependency) null, this.dependencies, resolutionRepositories);
-
-    DependencyResult result;
+    RepositorySystem system = new RepositorySystemSupplier().get();
     try {
-      result = this.repository.resolveDependencies(this.session,
-          new DependencyRequest(collectRequest, null));
-    } catch (DependencyResolutionException ex) {
-      throw new LibraryLoadingException("Error resolving libraries", ex);
-    }
+      DefaultRepositorySystemSession session = createSession(system);
+      CollectRequest libraries = new CollectRequest()
+          .setDependencies(this.dependencies)
+          .setRepositories(system.newResolutionRepositories(session, this.repositories));
 
-    for (ArtifactResult artifact : result.getArtifactResults()) {
-      store.addLibrary(artifact.getArtifact().getFile().toPath());
+      system.resolveDependencies(session, new DependencyRequest().setCollectRequest(libraries))
+          .getArtifactResults().stream()
+          .map(ArtifactResult::getArtifact)
+          .forEach(library -> store.addLibrary(library.getFile().toPath()));
+    } catch (DependencyResolutionException e) {
+      throw new LibraryLoadingException("Could not download the libraries " + this.dependencies, e);
+    } finally {
+      system.shutdown();
     }
+  }
+
+  private DefaultRepositorySystemSession createSession(RepositorySystem system) {
+    DefaultRepositorySystemSession session = MavenRepositorySystemUtils.newSession();
+    // Profiles in the POMs of libraries can depend on properties such as java.version
+    session.setSystemProperties(System.getProperties());
+    session.setChecksumPolicy(RepositoryPolicy.CHECKSUM_POLICY_FAIL);
+    session.setMirrorSelector(this::findMirror);
+    session.setTransferListener(new DownloadLogger());
+
+    LocalRepository localRepository = new LocalRepository(this.librariesDirectory.toFile());
+    session.setLocalRepositoryManager(system.newLocalRepositoryManager(session, localRepository));
+    return session;
+  }
+
+  /**
+   * Finds the repository to use instead of Maven Central. Every POM has Maven Central as a
+   * repository, so it can be used even if the plugin did not add it.
+   *
+   * @param repository the repository to check
+   * @return the mirror, or {@code null} if the repository is not Maven Central
+   */
+  private @Nullable RemoteRepository findMirror(RemoteRepository repository) {
+    if (!MAVEN_CENTRAL_HOSTS.contains(repository.getHost().toLowerCase(Locale.ROOT))
+        || repository.getUrl().equals(this.centralMirror)) {
+      return null;
+    }
+    return new RemoteRepository.Builder(repository)
+        .setUrl(this.centralMirror)
+        .setAuthentication(null)
+        .setMirroredRepositories(List.of(repository))
+        .build();
   }
 
   private static String findCentralMirror() {
@@ -179,5 +194,14 @@ public class MavenLibraryResolver implements ClassPathLibrary {
       }
     }
     return GOOGLE_CENTRAL_MIRROR;
+  }
+
+  private static final class DownloadLogger extends AbstractTransferListener {
+
+    @Override
+    public void transferInitiated(TransferEvent event) {
+      TransferResource file = event.getResource();
+      LOGGER.info("Downloading {}{}", file.getRepositoryUrl(), file.getResourceName());
+    }
   }
 }

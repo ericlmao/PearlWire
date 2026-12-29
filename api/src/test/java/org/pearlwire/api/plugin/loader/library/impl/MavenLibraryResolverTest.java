@@ -98,6 +98,24 @@ class MavenLibraryResolverTest {
   }
 
   @Test
+  void usesMirrorForLibrariesOnMavenCentral() throws Exception {
+    addArtifact("library", """
+        <dependencies><dependency>
+          <groupId>test</groupId><artifactId>transitive</artifactId><version>1.0</version>
+        </dependency></dependencies>""");
+    addArtifact("/central", "transitive", "");
+
+    assertEquals(2, resolve("test:library:1.0").size());
+  }
+
+  @Test
+  void replacesMavenCentralWithMirror() throws Exception {
+    addArtifact("/central", "library", "");
+
+    assertEquals(1, resolve("test:library:1.0", "https://repo1.maven.org/maven2").size());
+  }
+
+  @Test
   void rejectsMissingLibrary() {
     assertThrows(LibraryLoadingException.class, () -> resolve("test:missing:1.0"));
   }
@@ -109,10 +127,14 @@ class MavenLibraryResolverTest {
   }
 
   private List<Path> resolve(String coordinates) {
-    MavenLibraryResolver resolver = new MavenLibraryResolver(librariesDirectory);
-    resolver.addRepository(new RemoteRepository.Builder("test", "default",
-        "http://" + server.getAddress().getAddress().getHostAddress() + ":"
-            + server.getAddress().getPort()).build());
+    return resolve(coordinates, serverUrl());
+  }
+
+  private List<Path> resolve(String coordinates, String repositoryUrl) {
+    MavenLibraryResolver resolver =
+        new MavenLibraryResolver(librariesDirectory, serverUrl() + "/central");
+    resolver.addRepository(
+        new RemoteRepository.Builder("test", "default", repositoryUrl).build());
     resolver.addDependency(new Dependency(new DefaultArtifact(coordinates), null));
 
     List<Path> jars = new ArrayList<>();
@@ -120,8 +142,18 @@ class MavenLibraryResolverTest {
     return jars;
   }
 
+  private String serverUrl() {
+    return "http://" + server.getAddress().getAddress().getHostAddress() + ":"
+        + server.getAddress().getPort();
+  }
+
   private void addArtifact(String name, String dependencies) throws NoSuchAlgorithmException {
-    String base = "/test/" + name + "/1.0/" + name + "-1.0";
+    addArtifact("", name, dependencies);
+  }
+
+  private void addArtifact(String repository, String name, String dependencies)
+      throws NoSuchAlgorithmException {
+    String base = repository + "/test/" + name + "/1.0/" + name + "-1.0";
     addFile(base + ".pom", """
         <project>
           <modelVersion>4.0.0</modelVersion>
