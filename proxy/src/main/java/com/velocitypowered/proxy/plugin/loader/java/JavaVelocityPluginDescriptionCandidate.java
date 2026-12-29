@@ -29,16 +29,29 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 class JavaVelocityPluginDescriptionCandidate extends VelocityPluginDescription {
 
   private final String mainClass;
+  private final @Nullable String loaderClass;
+  private final List<String> libraries;
 
   JavaVelocityPluginDescriptionCandidate(String id, @Nullable String name, @Nullable String version,
       @Nullable String description, @Nullable String url,
       @Nullable List<String> authors, Collection<PluginDependency> dependencies,
-      @Nullable Collection<String> providedIds, Path source, String mainClass) {
+      @Nullable Collection<String> providedIds, Path source, String mainClass,
+      @Nullable String loaderClass, List<String> libraries) {
     super(id, name, version, description, url, authors, dependencies, providedIds, source);
     this.mainClass = checkNotNull(mainClass);
+    this.loaderClass = loaderClass;
+    this.libraries = List.copyOf(libraries);
   }
 
   String getMainClass() {
     return mainClass;
+  }
+
+  @Nullable String getLoaderClass() {
+    return loaderClass;
+  }
+
+  List<String> getLibraries() {
+    return libraries;
   }
 }

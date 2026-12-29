@@ -41,10 +41,25 @@ tasks {
 
         transform(Log4j2PluginsCacheFileTransformer::class.java)
 
+        // Keep the notices of all bundled Apache libraries, not only the first one
+        filesMatching("META-INF/NOTICE") {
+            duplicatesStrategy = DuplicatesStrategy.INCLUDE
+        }
+        append("META-INF/NOTICE")
+
         // Exclude Checker Framework annotations
         exclude("org/checkerframework/checker/**")
 
         relocate("org.bstats", "com.velocitypowered.proxy.bstats")
+
+        // Internals of the Maven Resolver. Plugins look up classes in the proxy first, so without this
+        // plugins that bundle these libraries would get the versions of the proxy instead of their own.
+        listOf(
+            "org.apache.commons.codec",
+            "org.apache.commons.logging",
+            "org.apache.http",
+            "org.codehaus.plexus",
+        ).forEach { relocate(it, "org.pearlwire.libs.$it") }
 
         // Include Configurate 3
         val configurateBuildTask = project(":deprecated-configurate3").tasks.named("shadowJar")
