@@ -449,7 +449,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
 
     try {
       pearlWireConfiguration = PearlWireConfiguration.read(PearlWireConfiguration.PATH);
-      packHashMessageHandler.registerChannel();
+      packHashMessageHandler.onConfigurationLoad();
     } catch (Exception e) {
       logger.error("Unable to read/load/save your pearlwire.toml. The server will shut down.", e);
       ConsoleShutdown.shutdown();
@@ -620,7 +620,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     ipAttemptLimiter = Ratelimiters.createWithMilliseconds(newConfiguration.getLoginRatelimit());
     this.configuration = newConfiguration;
     this.pearlWireConfiguration = newPearlWireConfiguration;
-    packHashMessageHandler.registerChannel();
+    packHashMessageHandler.onConfigurationLoad();
     eventManager.fireAndForget(new ProxyReloadEvent());
     return true;
   }

@@ -20,6 +20,7 @@ package org.pearlwire.proxy.connection.player.resourcepack;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -27,6 +28,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent.Status;
+import com.velocitypowered.api.network.HandshakeIntent;
 import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.proxy.player.ResourcePackInfo;
 import com.velocitypowered.proxy.VelocityServer;
@@ -41,6 +43,7 @@ import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.RemoveResourcePackPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackRequestPacket;
 import io.netty.buffer.ByteBufUtil;
+import io.netty.channel.EventLoop;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -305,9 +308,120 @@ class ResourcePackDeduplicatorTest {
     removeAll(lobby);
 
     assertDoesNotThrow(() -> handler.checkAlreadyAppliedPack(ByteBufUtil.decodeHexDump(BASE)));
-    handler.queueResourcePack(new VelocityResourcePackInfo.BuilderImpl("https://example.com/plugin")
-        .setHash(ByteBufUtil.decodeHexDump(BASE)).setId(id("plugin")).build());
+    handler.queueResourcePack(pluginPack("plugin", BASE));
     assertSentToClient("remove " + id("base"), "send " + id("plugin"));
+  }
+
+  @Test
+  void hidesRemovedPackFromPlugins() {
+    load(lobby, pack("base", BASE));
+    removeAll(survival);
+    assertTrue(handler.getAppliedResourcePacks().isEmpty());
+    assertNull(handler.getFirstAppliedPack());
+
+    send(survival, pack("base", BASE));
+    assertEquals(1, handler.getAppliedResourcePacks().size());
+    assertEquals(id("base"), handler.getFirstAppliedPack().getId());
+  }
+
+  @Test
+  void keepsPackOfPluginThatServerAlsoUsed() {
+    loadFromPlugin("plugin", BASE);
+    assertFalse(send(survival, pack("survival", BASE)));
+
+    deduplicator.handleRemoval(id("survival"), survival);
+    waitForRemovalDelay();
+    assertSentToClient();
+
+    // The server's own copy belongs above the pack it sent in the meantime
+    load(survival, pack("other", OTHER));
+    assertTrue(send(survival, pack("survival", BASE)));
+    assertSentToClient("send " + id("survival"));
+  }
+
+  @Test
+  void removesPackOfPluginWithAllOthers() {
+    loadFromPlugin("plugin", BASE);
+    removeAll(survival);
+    assertFalse(send(survival, pack("survival", BASE)));
+
+    deduplicator.handleRemoval(id("survival"), survival);
+    waitForRemovalDelay();
+    assertSentToClient("remove " + id("plugin"));
+  }
+
+  @Test
+  void sendsRemovedPackAgainAbovePackOfPlugin() {
+    load(lobby, pack("base", BASE));
+    loadFromPlugin("plugin", OTHER);
+
+    deduplicator.handleRemoval(id("base"), survival);
+    assertTrue(send(survival, pack("base", BASE)));
+    assertSentToClient("remove " + id("base"), "send " + id("base"));
+  }
+
+  @Test
+  void sendsPackAgainWhenServerNeedsItsId() {
+    load(lobby, pack("first", BASE));
+    send(survival, pack("second", BASE));
+    load(survival, pack("overlay", OVERLAY));
+
+    assertTrue(send(survival, pack("first", OTHER)));
+    assertSentToClient(
+        "remove " + id("first"), "send " + id("second"),
+        "remove " + id("overlay"), "send " + id("overlay"),
+        "send " + id("first"));
+
+    respond("second", Status.SUCCESSFUL);
+    sentToClient.clear();
+    deduplicator.handleRemoval(id("second"), survival);
+    waitForRemovalDelay();
+    assertSentToClient("remove " + id("second"));
+  }
+
+  @Test
+  void removesPackWhoseIdServerUsesForKeptContent() {
+    load(lobby, pack("first", BASE));
+    load(lobby, pack("second", OTHER));
+
+    assertFalse(send(lobby, pack("second", BASE)));
+    assertSentToClient("remove " + id("second"));
+
+    deduplicator.handleRemoval(id("first"), lobby);
+    deduplicator.handleRemoval(id("second"), lobby);
+    waitForRemovalDelay();
+    assertSentToClient("remove " + id("second"), "remove " + id("first"));
+  }
+
+  @Test
+  void clearsUnknownPacksOfTransferredClient() {
+    when(player.getHandshakeIntent()).thenReturn(HandshakeIntent.TRANSFER);
+    createHandler(ProtocolVersion.MINECRAFT_1_20_5);
+    load(lobby, pack("base", BASE));
+
+    assertFalse(deduplicator.handleRemoval(null, survival));
+    handler.clearAppliedResourcePacks();
+
+    load(survival, pack("base", BASE));
+    removeAll(lobby);
+  }
+
+  @Test
+  void sendsPacksOfPluginsOnEventLoop() {
+    load(lobby, pack("base", BASE));
+    removeAll(survival);
+    List<Runnable> tasks = new ArrayList<>();
+    EventLoop eventLoop = mock(EventLoop.class);
+    doAnswer(invocation -> tasks.add(invocation.getArgument(0))).when(eventLoop).execute(any());
+    when(connection.eventLoop()).thenReturn(eventLoop);
+
+    handler.queueResourcePack(pluginPack("plugin", OTHER));
+    assertSentToClient();
+    assertFalse(send(survival, pack("base", BASE)));
+
+    when(eventLoop.inEventLoop()).thenReturn(true);
+    tasks.forEach(Runnable::run);
+    assertSentToClient("send " + id("plugin"));
   }
 
   @Test
@@ -350,8 +464,8 @@ class ResourcePackDeduplicatorTest {
     handler.queueResourcePack(pack("base", BASE));
     respond("base", Status.SUCCESSFUL);
 
-    assertTrue(deduplicator.isDuplicate(pack("other", BASE_OBFUSCATED_AGAIN), null, survival));
-    assertFalse(deduplicator.isDuplicate(pack("other", OTHER), null, survival));
+    assertTrue(deduplicator.keepsPack(pack("other", BASE_OBFUSCATED_AGAIN), null, survival));
+    assertFalse(deduplicator.keepsPack(pack("other", OTHER), null, survival));
   }
 
   private void configure(boolean blockDuplicates, boolean matchObfuscated) {
@@ -367,7 +481,7 @@ class ResourcePackDeduplicatorTest {
 
   /** Sends a pack like the session handlers do, and returns whether the client received it. */
   private boolean send(VelocityServerConnection source, ResourcePackInfo pack) {
-    if (deduplicator.isDuplicate(pack, pack.getId(), source)) {
+    if (deduplicator.keepsPack(pack, pack.getId(), source)) {
       return false;
     }
     handler.queueResourcePack(pack);
@@ -378,6 +492,12 @@ class ResourcePackDeduplicatorTest {
     assertTrue(send(source, pack));
     respond(pack.getId(), Status.ACCEPTED);
     respond(pack.getId(), Status.SUCCESSFUL);
+    sentToClient.clear();
+  }
+
+  private void loadFromPlugin(String name, String hash) {
+    handler.queueResourcePack(pluginPack(name, hash));
+    respond(name, Status.SUCCESSFUL);
     sentToClient.clear();
   }
 
@@ -404,11 +524,19 @@ class ResourcePackDeduplicatorTest {
   }
 
   private static ResourcePackInfo pack(String name, String hash) {
+    return pack(name, hash, ResourcePackInfo.Origin.DOWNSTREAM_SERVER);
+  }
+
+  private static ResourcePackInfo pack(String name, String hash, ResourcePackInfo.Origin origin) {
     return new VelocityResourcePackInfo.BuilderImpl("https://example.com/" + name)
         .setId(id(name))
         .setHash(ByteBufUtil.decodeHexDump(hash))
-        .setOrigin(ResourcePackInfo.Origin.DOWNSTREAM_SERVER)
+        .setOrigin(origin)
         .build();
+  }
+
+  private static ResourcePackInfo pluginPack(String name, String hash) {
+    return pack(name, hash, ResourcePackInfo.Origin.PLUGIN_ON_PROXY);
   }
 
   private static UUID id(String name) {

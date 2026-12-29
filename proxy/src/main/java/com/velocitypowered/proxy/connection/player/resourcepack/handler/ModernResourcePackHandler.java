@@ -51,10 +51,8 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
 
   @Override
   public @Nullable ResourcePackInfo getFirstAppliedPack() {
-    if (appliedResourcePacks.isEmpty()) {
-      return null;
-    }
-    return appliedResourcePacks.values().iterator().next();
+    final Collection<ResourcePackInfo> applied = getAppliedResourcePacks();
+    return applied.isEmpty() ? null : applied.iterator().next();
   }
 
   @Override
@@ -67,7 +65,9 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
 
   @Override
   public @NotNull Collection<ResourcePackInfo> getAppliedResourcePacks() {
-    return List.copyOf(appliedResourcePacks.values());
+    return appliedResourcePacks.values().stream()
+        .filter(pack -> !deduplicator.isRemovalRequested(pack.getId()))
+        .toList();
   }
 
   @Override

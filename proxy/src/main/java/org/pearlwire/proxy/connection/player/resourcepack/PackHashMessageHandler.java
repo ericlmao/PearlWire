@@ -25,6 +25,8 @@ import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -44,6 +46,7 @@ public final class PackHashMessageHandler {
       MinecraftChannelIdentifier.create("nexo", "proxy_handshake");
 
   private final VelocityServer server;
+  private final Set<String> greetedServers = ConcurrentHashMap.newKeySet();
 
   public PackHashMessageHandler(VelocityServer server) {
     this.server = server;
@@ -53,33 +56,39 @@ public final class PackHashMessageHandler {
    * Registers the channel of the announcements if the proxy uses them. Servers can only send
    * messages on registered channels.
    */
-  public void registerChannel() {
+  public void onConfigurationLoad() {
     if (isEnabled()) {
       this.server.getChannelRegistrar().register(PACK_HASH_CHANNEL);
+    } else {
+      this.greetedServers.clear();
     }
   }
 
   /**
-   * Tells a server that the proxy reads announcements when its first player from this proxy joins.
+   * Tells a server that the proxy reads announcements. This happens when its first player from this
+   * proxy joins, because the server may have restarted since the last one left.
    *
    * @param connection the connection of the player who joined
    */
   public void onServerJoin(VelocityServerConnection connection) {
-    if (isEnabled() && connection.getServer().getPlayersConnected().size() == 1) {
+    if (!isEnabled()) {
+      return;
+    }
+    boolean first = this.greetedServers.add(connection.getServerInfo().getName());
+    if (first || connection.getServer().getPlayersConnected().size() == 1) {
       connection.sendPluginMessage(HANDSHAKE_CHANNEL, new byte[0]);
     }
   }
 
   /**
-   * Handles a plugin message from a server.
+   * Reads a plugin message from a server if it is an announcement.
    *
    * @param packet the message
    * @param connection the connection to the server that sent it
-   * @return {@code true} if it was an announcement, which the client must not receive
    */
-  public boolean process(PluginMessagePacket packet, VelocityServerConnection connection) {
+  public void process(PluginMessagePacket packet, VelocityServerConnection connection) {
     if (!packet.getChannel().equals(PACK_HASH_CHANNEL.getId()) || !isEnabled()) {
-      return false;
+      return;
     }
 
     try {
@@ -93,7 +102,6 @@ public final class PackHashMessageHandler {
       logger.warn("{} sent an invalid resource pack hash: {}",
           connection.getServerInfo().getName(), e.getMessage());
     }
-    return true;
   }
 
   private boolean isEnabled() {

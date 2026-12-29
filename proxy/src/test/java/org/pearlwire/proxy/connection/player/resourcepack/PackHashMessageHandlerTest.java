@@ -23,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -37,6 +38,7 @@ import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -72,8 +74,8 @@ class PackHashMessageHandlerTest {
   void learnsHashesOfObfuscatedPacks() {
     assertFalse(isSameContent(FIRST, SECOND));
 
-    assertTrue(process(CHANNEL, announcement(FIRST, ORIGINAL)));
-    assertTrue(process(CHANNEL, announcement(SECOND.toUpperCase(), ORIGINAL)));
+    process(CHANNEL, announcement(FIRST, ORIGINAL));
+    process(CHANNEL, announcement(SECOND.toUpperCase(), ORIGINAL));
 
     assertTrue(isSameContent(FIRST, SECOND));
     assertTrue(isSameContent(FIRST, ORIGINAL));
@@ -87,14 +89,14 @@ class PackHashMessageHandlerTest {
       "{\"obfuscated\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}"
   })
   void ignoresMessagesWithoutBothHashes(String message) {
-    assertTrue(process(CHANNEL, message));
+    process(CHANNEL, message);
     assertFalse(isSameContent(FIRST, ORIGINAL));
     assertFalse(isSameContent(FIRST, SECOND));
   }
 
   @Test
   void leavesOtherChannelsAlone() {
-    assertFalse(process("minecraft:brand", announcement(FIRST, ORIGINAL)));
+    process("minecraft:brand", announcement(FIRST, ORIGINAL));
     assertFalse(isSameContent(FIRST, ORIGINAL));
   }
 
@@ -104,9 +106,9 @@ class PackHashMessageHandlerTest {
     for (boolean blockDuplicates : new boolean[] {true, false}) {
       configure(blockDuplicates, !blockDuplicates);
 
-      handler.registerChannel();
+      handler.onConfigurationLoad();
       handler.onServerJoin(connection);
-      assertFalse(process(CHANNEL, announcement(FIRST, ORIGINAL)));
+      process(CHANNEL, announcement(FIRST, ORIGINAL));
     }
 
     assertTrue(channels.getModernChannelIds().isEmpty());
@@ -116,22 +118,45 @@ class PackHashMessageHandlerTest {
 
   @Test
   void registersChannel() {
-    handler.registerChannel();
-    handler.registerChannel();
+    handler.onConfigurationLoad();
+    handler.onConfigurationLoad();
     assertEquals(1, channels.getModernChannelIds().size());
     assertEquals(PackHashMessageHandler.PACK_HASH_CHANNEL, channels.getFromId(CHANNEL));
   }
 
   @Test
   void greetsServerWhenFirstPlayerJoins() {
-    when(registeredServer.getPlayersConnected())
-        .thenReturn(List.of(mock(Player.class), mock(Player.class)));
-    handler.onServerJoin(connection);
-    verify(connection, never()).sendPluginMessage(any(), any(byte[].class));
+    joinWithPlayers(1);
+    joinWithPlayers(2);
+    verifyGreetings(1);
 
-    when(registeredServer.getPlayersConnected()).thenReturn(List.of(mock(Player.class)));
+    // The server may have restarted while nobody was on it
+    joinWithPlayers(1);
+    verifyGreetings(2);
+  }
+
+  @Test
+  void greetsServerWithPlayersAfterItWasEnabled() {
+    joinWithPlayers(1);
+    configure(true, false);
+    handler.onConfigurationLoad();
+    configure(true, true);
+    handler.onConfigurationLoad();
+
+    joinWithPlayers(2);
+    joinWithPlayers(3);
+    verifyGreetings(2);
+  }
+
+  private void joinWithPlayers(int players) {
+    when(registeredServer.getPlayersConnected())
+        .thenReturn(Collections.nCopies(players, mock(Player.class)));
     handler.onServerJoin(connection);
-    verify(connection).sendPluginMessage(PackHashMessageHandler.HANDSHAKE_CHANNEL, new byte[0]);
+  }
+
+  private void verifyGreetings(int count) {
+    verify(connection, times(count))
+        .sendPluginMessage(PackHashMessageHandler.HANDSHAKE_CHANNEL, new byte[0]);
   }
 
   private void configure(boolean blockDuplicates, boolean matchObfuscated) {
@@ -139,11 +164,11 @@ class PackHashMessageHandlerTest {
         new PearlWireConfiguration.ResourcePacks(blockDuplicates, matchObfuscated)));
   }
 
-  private boolean process(String channel, String message) {
+  private void process(String channel, String message) {
     PluginMessagePacket packet = new PluginMessagePacket(channel,
         Unpooled.copiedBuffer(message, StandardCharsets.UTF_8));
     try {
-      return handler.process(packet, connection);
+      handler.process(packet, connection);
     } finally {
       packet.release();
     }

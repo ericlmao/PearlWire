@@ -22,10 +22,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.velocitypowered.api.event.connection.PluginMessageEvent;
 import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent.Status;
 import com.velocitypowered.api.network.ProtocolVersion;
+import com.velocitypowered.api.proxy.messages.MinecraftChannelIdentifier;
+import com.velocitypowered.api.proxy.server.ServerInfo;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.config.VelocityConfiguration;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
@@ -34,20 +38,27 @@ import com.velocitypowered.proxy.connection.client.ClientPlaySessionHandler;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
 import com.velocitypowered.proxy.connection.player.resourcepack.ResourcePackResponseBundle;
 import com.velocitypowered.proxy.connection.player.resourcepack.handler.ResourcePackHandler;
-import com.velocitypowered.proxy.event.MockEventManager;
+import com.velocitypowered.proxy.event.VelocityEventManager;
+import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.RemoveResourcePackPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackRequestPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackResponsePacket;
+import com.velocitypowered.proxy.server.VelocityRegisteredServer;
+import com.velocitypowered.proxy.testutil.FakePluginManager;
+import com.velocitypowered.proxy.util.VelocityChannelRegistrar;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pearlwire.proxy.config.PearlWireConfiguration;
@@ -66,23 +77,27 @@ class BackendResourcePackTest {
   private final List<Object> sentToClient = new ArrayList<>();
   private final List<Object> sentToServer = new ArrayList<>();
   private final VelocityServerConnection serverConnection = mock(VelocityServerConnection.class);
-  private MockEventManager eventManager;
+  private final FakePluginManager pluginManager = new FakePluginManager();
+  private final VelocityEventManager eventManager = new VelocityEventManager(pluginManager);
   private VelocityServer server;
   private ResourcePackHandler packs;
 
   @BeforeEach
   void setUp() {
-    eventManager = new MockEventManager();
     server = mock(VelocityServer.class);
     when(server.getEventManager()).thenReturn(eventManager);
     when(server.getConfiguration()).thenReturn(mock(VelocityConfiguration.class));
     when(server.getObfuscatedPackRegistry()).thenReturn(new ObfuscatedPackRegistry());
-    when(server.getPackHashMessageHandler()).thenReturn(new PackHashMessageHandler(server));
+    when(server.getChannelRegistrar()).thenReturn(new VelocityChannelRegistrar());
     when(server.getPearlWireConfiguration()).thenReturn(
         new PearlWireConfiguration(new PearlWireConfiguration.ResourcePacks(true, true)));
+    PackHashMessageHandler messageHandler = new PackHashMessageHandler(server);
+    messageHandler.onConfigurationLoad();
+    when(server.getPackHashMessageHandler()).thenReturn(messageHandler);
 
     MinecraftConnection client = connection(sentToClient);
     when(client.getActiveSessionHandler()).thenReturn(mock(ClientPlaySessionHandler.class));
+    when(client.getState()).thenReturn(StateRegistry.PLAY);
 
     ConnectedPlayer player = mock(ConnectedPlayer.class);
     when(player.getProtocolVersion()).thenReturn(ProtocolVersion.MINECRAFT_1_20_3);
@@ -92,19 +107,31 @@ class BackendResourcePackTest {
     when(serverConnection.getPlayer()).thenReturn(player);
     MinecraftConnection backend = connection(sentToServer);
     when(serverConnection.getConnection()).thenReturn(backend);
+    when(serverConnection.ensureConnected()).thenReturn(backend);
+    when(serverConnection.getPhase()).thenReturn(mock(BackendConnectionPhase.class));
+    when(serverConnection.getServerInfo())
+        .thenReturn(new ServerInfo("survival", new InetSocketAddress("localhost", 25565)));
+    VelocityRegisteredServer registeredServer = mock(VelocityRegisteredServer.class);
+    when(registeredServer.getPlayersConnected()).thenReturn(List.of(player));
+    when(serverConnection.getServer()).thenReturn(registeredServer);
   }
 
   @AfterEach
   void tearDown() {
     channel.finishAndReleaseAll();
+    pluginManager.shutdown();
   }
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void keepsObfuscatedPackOnServerSwitch(boolean configuration) {
-    packs.queueResourcePack(request(OLD_ID, OLD_HASH).toServerPromptedPack());
-    packs.onResourcePackResponse(new ResourcePackResponseBundle(OLD_ID, "", Status.SUCCESSFUL));
-    sentToClient.clear();
+    // Plugins can use the announcements too
+    List<PluginMessageEvent> announcements = new ArrayList<>();
+    eventManager.register(FakePluginManager.PLUGIN_A, PluginMessageEvent.class, (short) 0, event -> {
+      announcements.add(event);
+      event.setResult(PluginMessageEvent.ForwardResult.handled());
+    });
+    load(OLD_ID, OLD_HASH);
 
     MinecraftSessionHandler handler = configuration
         ? new ConfigSessionHandler(server, serverConnection, new CompletableFuture<>())
@@ -116,6 +143,7 @@ class BackendResourcePackTest {
     channel.runPendingTasks();
 
     assertEquals(List.of(), sentToClient);
+    assertEquals(2, announcements.size());
     assertEquals(List.of(Status.ACCEPTED, Status.DOWNLOADED, Status.SUCCESSFUL),
         sentToServer.stream().map(packet -> ((ResourcePackResponsePacket) packet).getStatus())
             .toList());
@@ -123,12 +151,39 @@ class BackendResourcePackTest {
         .allMatch(packet -> ((ResourcePackResponsePacket) packet).getId().equals(NEW_ID)));
   }
 
+  @Test
+  void preparesPacksWhenPlayerHasJoined() {
+    load(OLD_ID, OLD_HASH);
+    BackendPlaySessionHandler handler = new BackendPlaySessionHandler(server, serverConnection);
+    handler.handle(new RemoveResourcePackPacket());
+    channel.runPendingTasks();
+    channel.advanceTimeBy(2, TimeUnit.SECONDS);
+
+    handler.activated();
+    verify(serverConnection).sendPluginMessage(
+        MinecraftChannelIdentifier.create("nexo", "proxy_handshake"), new byte[0]);
+    channel.advanceTimeBy(2, TimeUnit.SECONDS);
+    channel.runPendingTasks();
+    assertEquals(List.of(), sentToClient);
+
+    channel.advanceTimeBy(1, TimeUnit.SECONDS);
+    channel.runPendingTasks();
+    assertEquals(OLD_ID, ((RemoveResourcePackPacket) sentToClient.getFirst()).getId());
+  }
+
+  private void load(UUID id, String hash) {
+    packs.queueResourcePack(request(id, hash).toServerPromptedPack());
+    packs.onResourcePackResponse(new ResourcePackResponseBundle(id, "", Status.SUCCESSFUL));
+    sentToClient.clear();
+  }
+
   private void announce(MinecraftSessionHandler handler, String hash) {
     String message = "{\"obfuscated\": \"" + hash + "\", \"unobfuscated\": \"" + ORIGINAL_HASH
         + "\"}";
     PluginMessagePacket packet = new PluginMessagePacket("nexo:pack_hash",
         Unpooled.copiedBuffer(message, StandardCharsets.UTF_8));
-    assertTrue(handler.handle(packet));
+    handler.handle(packet);
+    channel.runPendingTasks();
     packet.release();
   }
 

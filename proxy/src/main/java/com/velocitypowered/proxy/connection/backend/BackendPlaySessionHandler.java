@@ -231,7 +231,7 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
           modifiedPack = true;
         }
         if (serverConn.getPlayer().resourcePackHandler().getDeduplicator()
-            .isDuplicate(toSend, packet.getId(), serverConn)) {
+            .keepsPack(toSend, packet.getId(), serverConn)) {
           // Do not apply a resource pack that has already been applied
           if (serverConn.getConnection() != null) {
             serverConn.getConnection().write(new ResourcePackResponsePacket(
@@ -304,10 +304,10 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(PluginMessagePacket packet) {
-    if (bungeecordMessageResponder.process(packet)
-        || server.getPackHashMessageHandler().process(packet, serverConn)) {
+    if (bungeecordMessageResponder.process(packet)) {
       return true;
     }
+    server.getPackHashMessageHandler().process(packet, serverConn);
 
     // Register and unregister packets are simply forwarded to the client as-is.
     if (PluginMessageUtil.isRegister(packet) || PluginMessageUtil.isUnregister(packet)) {

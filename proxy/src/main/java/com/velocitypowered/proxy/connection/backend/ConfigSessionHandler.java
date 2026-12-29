@@ -170,7 +170,7 @@ public class ConfigSessionHandler implements MinecraftSessionHandler {
           modifiedPack = true;
         }
         if (serverConn.getPlayer().resourcePackHandler().getDeduplicator()
-            .isDuplicate(toSend, packet.getId(), serverConn)) {
+            .keepsPack(toSend, packet.getId(), serverConn)) {
           // Do not apply a resource pack that has already been applied
           if (serverConn.getConnection() != null) {
             // We can technically skip these first 2 states, however, for conformity to normal state flow expectations...
@@ -276,9 +276,7 @@ public class ConfigSessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(PluginMessagePacket packet) {
-    if (server.getPackHashMessageHandler().process(packet, serverConn)) {
-      return true;
-    }
+    server.getPackHashMessageHandler().process(packet, serverConn);
     if (PluginMessageUtil.isMcBrand(packet)) {
       serverConn.getPlayer().getConnection().write(
           PluginMessageUtil.rewriteMinecraftBrand(packet, server.getVersion(),
