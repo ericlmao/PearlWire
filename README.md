@@ -86,6 +86,55 @@ which drop their packs on every switch. Plugins don't get a
 To change this, edit `resource-packs` in `pearlwire.toml` and run
 `/velocity reload`. This file has all settings that are not part of Velocity.
 
+## Server queues
+
+Players can wait for their turn to join a server with `/queue <server>`. They
+stay in the queue while the server is full, offline or restarting, and
+`/leavequeue` takes them out again. `/server` still connects players right away,
+so deny `velocity.command.server` to players who should use the queue.
+
+| Permission | Effect |
+| --- | --- |
+| `pearlwire.command.queue` | Use the queues. Everyone has it unless you deny it. |
+| `pearlwire.queue.join.<queue>` | Join this queue. Everyone has it unless you deny it or turn on `require-permission`. |
+| `pearlwire.queue.priority.<number>` | Go ahead of players with a lower number |
+| `pearlwire.queue.priority.<queue>.<number>` | The same for one queue |
+| `pearlwire.queue.full` | Be sent to full servers |
+| `pearlwire.queue.full.<queue>` | The same for one queue |
+| `pearlwire.command.queueadmin` | List, pause and resume queues, and add or remove players with `/queueadmin` |
+
+The `queue` section of `pearlwire.toml` has the settings and messages. For
+example, this adds `/kitpvp` and `/hub`, and shares the queues with all other
+proxies that use the same Redis server:
+
+```toml
+[queue.commands]
+kitpvp = "kitpvp"
+hub = "lobby"
+
+[queue.groups]
+lobby = ["lobby-1", "lobby-2"]
+
+[queue.redis]
+enabled = true
+host = "10.0.0.5"
+password = "secret"
+```
+
+To keep the Redis credentials out of the file, set environment variables such as
+`PEARLWIRE_QUEUE_REDIS_HOST`, `PEARLWIRE_QUEUE_REDIS_USERNAME` and
+`PEARLWIRE_QUEUE_REDIS_PASSWORD`. Every setting in `[queue.redis]` has one, and it
+has priority over the file unless it is empty. Restart the proxy after you change
+them.
+
+If your `pearlwire.toml` has no `queue` section yet, copy it from the
+[default settings](proxy/src/main/resources/default-pearlwire.toml). Run
+`/velocity reload` after you change it. Players see new commands in their
+suggestions after they switch servers.
+
+To test the queues with Redis, set `PEARLWIRE_TEST_REDIS_PORT` to the port of a
+local Redis server when you run the tests.
+
 ## License
 
 PearlWire is licensed under the [GNU GPLv3](LICENSE).
@@ -94,5 +143,8 @@ PearlWire is licensed under the [GNU GPLv3](LICENSE).
 
 PearlWire is a fork of Velocity. Thanks to its contributors for the original
 codebase.
+
+The queues use [Jedis](https://github.com/redis/jedis), which is licensed under
+the MIT license, to connect to Redis.
 
 The plugin loaders are adapted from [Paper](https://github.com/PaperMC/Paper).

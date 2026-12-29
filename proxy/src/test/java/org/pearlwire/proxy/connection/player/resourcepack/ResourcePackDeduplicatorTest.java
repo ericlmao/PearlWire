@@ -788,7 +788,7 @@ class ResourcePackDeduplicatorTest {
 
   private void configure(boolean blockDuplicates, boolean matchObfuscated) {
     when(server.getPearlWireConfiguration()).thenReturn(new PearlWireConfiguration(
-        new PearlWireConfiguration.ResourcePacks(blockDuplicates, matchObfuscated)));
+        new PearlWireConfiguration.ResourcePacks(blockDuplicates, matchObfuscated), null));
   }
 
   private void createHandler(ProtocolVersion version) {

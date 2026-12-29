@@ -119,6 +119,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.pearlwire.proxy.config.PearlWireConfiguration;
 import org.pearlwire.proxy.connection.player.resourcepack.ObfuscatedPackRegistry;
 import org.pearlwire.proxy.connection.player.resourcepack.PackHashMessageHandler;
+import org.pearlwire.proxy.queue.QueueManager;
 
 /**
  * Implementation of {@link ProxyServer}.
@@ -165,6 +166,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
   private @MonotonicNonNull PearlWireConfiguration pearlWireConfiguration;
   private final ObfuscatedPackRegistry obfuscatedPackRegistry = new ObfuscatedPackRegistry();
   private final PackHashMessageHandler packHashMessageHandler = new PackHashMessageHandler(this);
+  private final QueueManager queueManager = new QueueManager(this);
   private @MonotonicNonNull KeyPair serverKeyPair;
   private final ServerMap servers;
   private final VelocityCommandManager commandManager;
@@ -339,6 +341,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     // Go ahead and fire the proxy initialization event. We block since plugins should have a chance
     // to fully initialize before we accept any connections to the server.
     eventManager.fire(new ProxyInitializeEvent()).join();
+    queueManager.start();
 
     // init console permissions after plugins are loaded
     console.setupPermissions();
@@ -621,6 +624,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     this.configuration = newConfiguration;
     this.pearlWireConfiguration = newPearlWireConfiguration;
     packHashMessageHandler.onConfigurationLoad();
+    queueManager.reload();
     eventManager.fireAndForget(new ProxyReloadEvent());
     return true;
   }
@@ -688,6 +692,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
         }
 
         eventManager.fire(new ProxyShutdownEvent()).join();
+        queueManager.shutdown();
 
         timedOut = !scheduler.shutdown() || timedOut;
 
