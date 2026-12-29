@@ -327,6 +327,8 @@ function operations.dispatch(queue, interval, timeout, ...)
           redis.call('ZADD', SENDING, expiry, id)
           redis.call('ZADD', slots_key(server), expiry, id)
           redis.call('HSET', LAST_SENT, queue, now)
+          -- The queue moves, so the proxies behind this player have only waited for their turn
+          redis.call('DEL', blocked_key(queue))
           entry.state = 'sending'
           entry.server = server
           save(id, entry)

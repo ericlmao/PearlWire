@@ -208,6 +208,24 @@ class RedisQueueStoreTest extends QueueStoreContract {
   }
 
   @Test
+  void keepsOrderOfProxiesThatWaitForTheirTurn() throws InterruptedException {
+    List<ServerCapacity> full = List.of(new ServerCapacity("game", 100, 100, 0));
+    for (int i = 0; i < 10; i++) {
+      this.other.join(new QueueMember(UUID.randomUUID(), "Player", "session", "game", 0, true),
+          OptionalLong.empty());
+    }
+    this.store.join(new QueueMember(this.alice, "Alice", "session", "game", 0, true),
+        OptionalLong.empty());
+
+    for (int i = 0; i < 9; i++) {
+      assertEquals(Optional.empty(), this.store.dispatch("game", full, NONE, LONG));
+      assertTrue(this.other.dispatch("game", full, NONE, LONG).isPresent());
+      Thread.sleep(500);
+    }
+    assertEquals(Optional.empty(), this.store.dispatch("game", full, NONE, LONG));
+  }
+
+  @Test
   void noticesLostData() {
     assertFalse(this.store.sync(LONG).isLost());
     this.client.del(this.prefix + "epoch");

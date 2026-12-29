@@ -64,6 +64,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.pearlwire.proxy.config.PearlWireConfiguration;
 import org.pearlwire.proxy.queue.store.LocalQueueStore;
+import org.pearlwire.proxy.queue.store.QueueMember;
 import org.pearlwire.proxy.queue.store.QueueSnapshot;
 import org.pearlwire.proxy.queue.store.QueueStore;
 import org.pearlwire.proxy.queue.store.QueueStoreException;
@@ -96,6 +97,7 @@ class QueueManagerTest {
   private boolean broken;
   private String brokenOperation = "";
   private boolean lost;
+  private UUID unrestorable;
   private QueueManager manager;
 
   @BeforeEach
@@ -139,7 +141,9 @@ class QueueManagerTest {
         new AtomicReference<>(new LocalQueueStore(() -> this.now));
     return mock(QueueStore.class, call -> {
       String operation = call.getMethod().getName();
-      if (this.broken || operation.equals(this.brokenOperation)) {
+      if (this.broken || operation.equals(this.brokenOperation)
+          || (operation.equals("join")
+          && call.<QueueMember>getArgument(0).id().equals(this.unrestorable))) {
         throw new QueueStoreException("broken", null);
       }
       if (this.lost && operation.equals("sync")) {
@@ -481,6 +485,27 @@ class QueueManagerTest {
     assertTrue(bob.isQueued());
     assertTrue(bob.lastMessage().endsWith("Paused"), bob.lastMessage());
     assertEquals(List.of(), bob.requests);
+  }
+
+  @Test
+  void keepsPlaceOfPlayerWhoDisconnectsBeforeRestoreIsRepeated() {
+    this.manager.setPaused("kitpvp", true);
+    advance(Duration.ofSeconds(1));
+    TestPlayer alice = connect("Alice");
+    TestPlayer bob = connect("Bob");
+    this.manager.join(alice.player, "kitpvp");
+    this.manager.join(bob.player, "kitpvp");
+
+    this.lost = true;
+    this.unrestorable = bob.player.getUniqueId();
+    advance(Duration.ofSeconds(2));
+    alice.disconnect();
+    this.unrestorable = null;
+    advance(Duration.ofSeconds(10));
+    TestPlayer returned = new TestPlayer("Alice", alice.player.getUniqueId());
+    returned.moveTo("lobby-1");
+
+    assertEquals("You are back in the queue for KitPvP. You are #1 of 2.", returned.lastMessage());
   }
 
   @Test

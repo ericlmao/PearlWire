@@ -582,8 +582,12 @@ public final class QueueManager {
       snapshot.paused().stream().filter(queue -> !this.paused.contains(queue))
           .forEach(queue -> current.setPaused(queue, false));
       this.paused.forEach(queue -> current.setPaused(queue, true));
-      // Players who have left the queue since
+      // Players who have left the queue since. Those who have disconnected keep their place.
       snapshot.entries().stream().filter(entry -> !this.entries.containsKey(entry.id()))
+          .filter(entry -> {
+            QueueSession session = this.sessions.get(entry.id());
+            return session != null && session.id().equals(entry.session());
+          })
           .forEach(entry -> current.leave(entry.id(), entry.session()));
     }
     List<QueueEntry> members = this.entries.values().stream()
