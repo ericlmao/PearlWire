@@ -1099,6 +1099,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
         if (resultedAddress == null) {
           resultedAddress = address;
         }
+        this.resourcePackHandler.getDeduplicator().beforeTransfer();
         connection.write(new TransferPacket(
             resultedAddress.getHostString(), resultedAddress.getPort()));
       }

@@ -90,6 +90,11 @@ public abstract sealed class ResourcePackHandler
   public abstract boolean remove(final UUID id);
 
   /**
+   * Checks if the client still has to load a pack that a new one with this ID would replace.
+   */
+  public abstract boolean isWaitingForResponse(final UUID id);
+
+  /**
    * Queues a resource-pack for sending to the player and sends it immediately if the queue is
    * empty.
    */

@@ -80,7 +80,8 @@ Players keep their resource pack when they switch to a server that uses the same
 one. PearlWire also recognizes the pack if both servers obfuscate it with
 [Nexo](https://docs.nexomc.com/configuration/resourcepack), once a player has
 joined each server through the proxy. This does not work for 1.20.2 clients,
-which drop their packs on every switch.
+which drop their packs on every switch. Plugins don't get a
+`PlayerResourcePackStatusEvent` for a pack that the client keeps.
 
 To change this, edit `resource-packs` in `pearlwire.toml` and run
 `/velocity reload`. This file has all settings that are not part of Velocity.

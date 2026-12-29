@@ -36,6 +36,7 @@ import com.velocitypowered.proxy.protocol.packet.RemoveResourcePackPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackRequestPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackResponsePacket;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -67,7 +68,7 @@ class ConnectedPlayerResourcePackTest {
 
     MinecraftConnection connection = mock(MinecraftConnection.class);
     when(connection.getType()).thenReturn(ConnectionTypes.VANILLA);
-    when(connection.getProtocolVersion()).thenReturn(ProtocolVersion.MINECRAFT_1_20_3);
+    when(connection.getProtocolVersion()).thenReturn(ProtocolVersion.MINECRAFT_1_20_5);
     when(connection.eventLoop()).thenReturn(channel.eventLoop());
     doAnswer(invocation -> {
       if (invocation.getArgument(0) instanceof RemoveResourcePackPacket packet) {
@@ -101,6 +102,15 @@ class ConnectedPlayerResourcePackTest {
   void clearsPacks() {
     player.clearResourcePacks();
     assertEquals(Arrays.asList((UUID) null), removedFromClient);
+  }
+
+  @Test
+  void removesPacksBeforeTransfer() {
+    player.resourcePackHandler().getDeduplicator().removeForServer(NEW_ID);
+    assertEquals(List.of(), removedFromClient);
+
+    player.transferToHost(new InetSocketAddress("localhost", 25565));
+    assertEquals(List.of(OLD_ID), removedFromClient);
   }
 
   /** Lets the client keep a pack of one server that another one sends with a different ID. */

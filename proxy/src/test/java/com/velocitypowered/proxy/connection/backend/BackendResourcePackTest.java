@@ -46,6 +46,7 @@ import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import com.velocitypowered.proxy.protocol.packet.RemoveResourcePackPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackRequestPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackResponsePacket;
+import com.velocitypowered.proxy.protocol.packet.TransferPacket;
 import com.velocitypowered.proxy.server.VelocityRegisteredServer;
 import com.velocitypowered.proxy.testutil.FakePluginManager;
 import com.velocitypowered.proxy.util.VelocityChannelRegistrar;
@@ -168,6 +169,21 @@ class BackendResourcePackTest {
     assertFalse(clientHandler.handle(response));
     assertEquals(OLD_ID, response.getId());
     assertTrue(packs.remove(OLD_ID));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void removesPacksBeforeTransfer(boolean configuration) {
+    load(OLD_ID, OLD_HASH);
+    MinecraftSessionHandler handler = configuration
+        ? new ConfigSessionHandler(server, serverConnection, new CompletableFuture<>())
+        : new BackendPlaySessionHandler(server, serverConnection);
+    handler.handle(new RemoveResourcePackPacket());
+    handler.handle(new TransferPacket("localhost", 25565));
+    channel.runPendingTasks();
+
+    assertEquals(List.of(RemoveResourcePackPacket.class, TransferPacket.class),
+        sentToClient.stream().map(Object::getClass).toList());
   }
 
   @Test

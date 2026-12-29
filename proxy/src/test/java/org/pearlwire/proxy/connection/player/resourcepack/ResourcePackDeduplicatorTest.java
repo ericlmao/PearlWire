@@ -578,6 +578,38 @@ class ResourcePackDeduplicatorTest {
 
     assertFalse(send(survival, pack("other", BASE_OBFUSCATED_AGAIN)));
     assertTrue(send(survival, pack("other", OTHER)));
+
+    // The client only has one pack, so it will lose the first one
+    assertTrue(send(survival, pack("obfuscated", BASE_OBFUSCATED_AGAIN)));
+    respond("other", Status.SUCCESSFUL);
+    client.assertReceived("send base", "send other", "send obfuscated");
+  }
+
+  @Test
+  void removesPackThatWasForgottenBecauseOfLateResponse() {
+    load(lobby, pack("base", BASE));
+    send(lobby, pack("pack", OVERLAY));
+    removeAll();
+    send(survival, pack("pack", OTHER));
+    // The client failed to load the overlay before it received the other pack
+    ResourcePackResponsePacket late =
+        new ResourcePackResponsePacket(id("pack"), "", Status.FAILED_DOWNLOAD);
+    assertTrue(deduplicator.onResponse(late));
+    respond("pack", Status.SUCCESSFUL);
+    load(survival, pack("base", BASE));
+
+    removeAll();
+    client.assertHas();
+  }
+
+  @Test
+  void removesPacksBeforeTransfer() {
+    load(lobby, pack("base", BASE));
+    load(lobby, pack("overlay", OVERLAY));
+    remove("base");
+
+    deduplicator.beforeTransfer();
+    client.assertHas(OVERLAY);
   }
 
   /**

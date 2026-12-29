@@ -424,6 +424,7 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
             if (resultedAddress == null) {
               resultedAddress = originalAddress;
             }
+            serverConn.getPlayer().resourcePackHandler().getDeduplicator().beforeTransfer();
             this.playerConnection.write(new TransferPacket(
                 resultedAddress.getHostString(), resultedAddress.getPort(),
                 packet.properties()));

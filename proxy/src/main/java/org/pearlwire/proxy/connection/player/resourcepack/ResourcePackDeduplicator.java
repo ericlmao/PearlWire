@@ -55,7 +55,8 @@ import org.pearlwire.proxy.config.PearlWireConfiguration;
  *
  * <p>The client applies packs in the order in which it receives them, so later packs override
  * earlier ones. A pack is only kept if that doesn't change the order of the packs that the server
- * sends. Packs of the previous server that the new one didn't remove keep their place.</p>
+ * sends. Packs of plugins and of the previous server keep their place if the new server didn't
+ * remove them.</p>
  */
 public final class ResourcePackDeduplicator {
 
@@ -75,7 +76,8 @@ public final class ResourcePackDeduplicator {
   private final Map<UUID, ExpectedPack> expectedPacks = new LinkedHashMap<>();
   private @Nullable VelocityServerConnection currentServer;
   private @Nullable ScheduledFuture<?> removalTask;
-  // A client that was transferred from another proxy may have packs that this proxy didn't send
+  // Whether the client may have packs that are not in the list, for example because it was
+  // transferred from another proxy
   private boolean mayHaveUnknownPacks;
 
   /**
@@ -107,12 +109,12 @@ public final class ResourcePackDeduplicator {
     if (!settings().blockDuplicates()) {
       return this.handler.hasPackAppliedByHash(pack.getHash());
     }
+    if (this.handler.isWaitingForResponse(pack.getId())) {
+      return false;
+    }
     if (this.modernHandler == null) {
       return this.handler.getAppliedResourcePacks().stream()
           .anyMatch(applied -> isSameContent(applied.getHash(), pack.getHash()));
-    }
-    if (this.modernHandler.isWaitingForResponse(pack.getId())) {
-      return false;
     }
 
     ClientPack duplicate = findDuplicate(pack);
@@ -176,6 +178,9 @@ public final class ResourcePackDeduplicator {
     }
     ClientPack pack = findByClientId(response.getId());
     if (pack == null) {
+      // A late response to a pack that had the same ID can make this class forget the new one
+      this.mayHaveUnknownPacks |=
+          response.getStatus() == PlayerResourcePackStatusEvent.Status.SUCCESSFUL;
       return true;
     }
     UUID expectedId = this.expectedPacks.entrySet().stream()
@@ -205,6 +210,14 @@ public final class ResourcePackDeduplicator {
     if (!this.clientPacks.stream().allMatch(this::isExpected)) {
       scheduleRemoval();
     }
+  }
+
+  /**
+   * Removes the packs that wait for their removal, because the client takes all others with it when
+   * it is transferred to another proxy.
+   */
+  public void beforeTransfer() {
+    runInEventLoop(() -> removeUnusedPacks(false));
   }
 
   private void setCurrentServer(VelocityServerConnection connection) {

@@ -107,9 +107,7 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
     }
   }
 
-  /**
-   * Checks if a pack with this ID was sent and the client hasn't loaded it yet.
-   */
+  @Override
   public boolean isWaitingForResponse(final @NotNull UUID uuid) {
     return !outstandingResourcePacks.get(uuid).isEmpty();
   }
