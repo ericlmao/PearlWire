@@ -58,6 +58,10 @@ public class ResourcePackResponsePacket implements MinecraftPacket {
     return id;
   }
 
+  public void setId(UUID id) {
+    this.id = id;
+  }
+
   @Override
   public void decode(ByteBuf buf, Direction direction, ProtocolVersion protocolVersion) {
     if (protocolVersion.noLessThan(ProtocolVersion.MINECRAFT_1_20_3)) {

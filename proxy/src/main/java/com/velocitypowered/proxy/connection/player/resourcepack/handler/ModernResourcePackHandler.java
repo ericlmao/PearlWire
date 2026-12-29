@@ -107,6 +107,18 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
     }
   }
 
+  @Override
+  public boolean isWaitingForResponse(final @NotNull UUID uuid) {
+    return !outstandingResourcePacks.get(uuid).isEmpty();
+  }
+
+  /**
+   * Adds a pack that the client already has.
+   */
+  public void addAppliedPack(final @NotNull ResourcePackInfo info) {
+    appliedResourcePacks.put(info.getId(), info);
+  }
+
   private void tickResourcePackQueue(final @NotNull UUID uuid) {
     final List<ResourcePackInfo> outstandingResourcePacks =
         this.outstandingResourcePacks.get(uuid);

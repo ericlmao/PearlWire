@@ -130,6 +130,8 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
       ));
     }
 
+    serverConn.getPlayer().resourcePackHandler().getDeduplicator().onServerJoin();
+    server.getPackHashMessageHandler().onServerJoin(serverConn);
   }
 
   @Override
@@ -228,7 +230,8 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
               .setOriginalOrigin(ResourcePackInfo.Origin.DOWNSTREAM_SERVER);
           modifiedPack = true;
         }
-        if (serverConn.getPlayer().resourcePackHandler().hasPackAppliedByHash(toSend.getHash())) {
+        if (serverConn.getPlayer().resourcePackHandler().getDeduplicator()
+            .keepsPack(toSend, serverConn)) {
           // Do not apply a resource pack that has already been applied
           if (serverConn.getConnection() != null) {
             serverConn.getConnection().write(new ResourcePackResponsePacket(
@@ -242,7 +245,7 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
                 packet.getId(), packet.getHash(),
                 PlayerResourcePackStatusEvent.Status.SUCCESSFUL));
           }
-          if (modifiedPack) {
+          if (modifiedPack && !server.getPearlWireConfiguration().resourcePacks().blockDuplicates()) {
             logger.warn("A plugin has tried to modify a ResourcePack provided by the backend server "
                     + "with a ResourcePack already applied, the applying of the resource pack will be skipped.");
           }
@@ -287,7 +290,7 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
         } else {
           handler.clearAppliedResourcePacks();
         }
-        playerConnection.write(packet);
+        handler.getDeduplicator().removeForServer(packet.getId());
       }
     }, playerConnection.eventLoop()).exceptionally((ex) -> {
       logger.error("Exception while handling resource pack remove for {}", playerConnection, ex);
@@ -301,6 +304,7 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
     if (bungeecordMessageResponder.process(packet)) {
       return true;
     }
+    server.getPackHashMessageHandler().process(packet, serverConn);
 
     // Register and unregister packets are simply forwarded to the client as-is.
     if (PluginMessageUtil.isRegister(packet) || PluginMessageUtil.isUnregister(packet)) {
@@ -420,6 +424,7 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
             if (resultedAddress == null) {
               resultedAddress = originalAddress;
             }
+            serverConn.getPlayer().resourcePackHandler().getDeduplicator().beforeTransfer();
             this.playerConnection.write(new TransferPacket(
                 resultedAddress.getHostString(), resultedAddress.getPort(),
                 packet.properties()));

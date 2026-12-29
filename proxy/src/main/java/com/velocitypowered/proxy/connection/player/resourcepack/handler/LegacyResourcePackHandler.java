@@ -95,6 +95,11 @@ public sealed class LegacyResourcePackHandler extends ResourcePackHandler
     }
   }
 
+  @Override
+  public boolean isWaitingForResponse(final UUID id) {
+    return !outstandingResourcePacks.isEmpty();
+  }
+
   private void tickResourcePackQueue() {
     ResourcePackInfo queued = outstandingResourcePacks.peek();
 

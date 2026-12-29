@@ -33,6 +33,7 @@ import java.util.UUID;
 import net.kyori.adventure.resource.ResourcePackRequest;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.pearlwire.proxy.connection.player.resourcepack.ResourcePackDeduplicator;
 
 /**
  * ResourcePackHandler.
@@ -41,10 +42,16 @@ public abstract sealed class ResourcePackHandler
         permits LegacyResourcePackHandler, ModernResourcePackHandler {
   protected final ConnectedPlayer player;
   protected final VelocityServer server;
+  protected final ResourcePackDeduplicator deduplicator;
 
   protected ResourcePackHandler(final ConnectedPlayer player, final VelocityServer server) {
     this.player = player;
     this.server = server;
+    this.deduplicator = new ResourcePackDeduplicator(player, server, this);
+  }
+
+  public ResourcePackDeduplicator getDeduplicator() {
+    return this.deduplicator;
   }
 
   /**
@@ -83,6 +90,11 @@ public abstract sealed class ResourcePackHandler
   public abstract boolean remove(final UUID id);
 
   /**
+   * Checks if the client still has to load a pack that a new one with this ID would replace.
+   */
+  public abstract boolean isWaitingForResponse(final UUID id);
+
+  /**
    * Queues a resource-pack for sending to the player and sends it immediately if the queue is
    * empty.
    */
@@ -113,7 +125,7 @@ public abstract sealed class ResourcePackHandler
     request.setPrompt(queued.getPrompt() == null ? null :
             new ComponentHolder(player.getProtocolVersion(), player.translateMessage(queued.getPrompt())));
 
-    player.getConnection().write(request);
+    deduplicator.send(queued, request);
   }
 
   /**

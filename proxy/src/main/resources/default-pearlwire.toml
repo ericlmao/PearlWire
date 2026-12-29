@@ -1,0 +1,15 @@
+# PearlWire's own settings. The settings from Velocity are in velocity.toml.
+
+[resource-packs]
+# Should players keep a resource pack when they switch to a server that uses the same one? Servers
+# often remove all packs before they send their own, so the client unloads the pack and loads it
+# again. With this setting, the proxy waits a few seconds to see if the server sends the pack again
+# before it removes it.
+# If this is false, the proxy handles resource packs like Velocity.
+block-duplicates = true
+
+# Some servers obfuscate their resource pack. The same pack then has a different hash on every
+# server. Nexo servers tell the proxy the hash the pack had before that. Should the proxy use it to
+# recognize the pack? This works once a player has joined the server through the proxy, and has no
+# effect if block-duplicates is false.
+match-obfuscated = true

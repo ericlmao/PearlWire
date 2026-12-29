@@ -81,7 +81,6 @@ import com.velocitypowered.proxy.protocol.packet.DisconnectPacket;
 import com.velocitypowered.proxy.protocol.packet.HeaderAndFooterPacket;
 import com.velocitypowered.proxy.protocol.packet.KeepAlivePacket;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
-import com.velocitypowered.proxy.protocol.packet.RemoveResourcePackPacket;
 import com.velocitypowered.proxy.protocol.packet.TransferPacket;
 import com.velocitypowered.proxy.protocol.packet.chat.ChatQueue;
 import com.velocitypowered.proxy.protocol.packet.chat.ComponentHolder;
@@ -1100,6 +1099,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
         if (resultedAddress == null) {
           resultedAddress = address;
         }
+        this.resourcePackHandler.getDeduplicator().beforeTransfer();
         connection.write(new TransferPacket(
             resultedAddress.getHostString(), resultedAddress.getPort()));
       }
@@ -1256,7 +1256,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   @Override
   public void clearResourcePacks() {
     if (this.getProtocolVersion().noLessThan(ProtocolVersion.MINECRAFT_1_20_3)) {
-      connection.write(new RemoveResourcePackPacket());
+      this.resourcePackHandler.getDeduplicator().remove(null);
       this.resourcePackHandler.clearAppliedResourcePacks();
     }
   }
@@ -1266,11 +1266,11 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
     if (this.getProtocolVersion().noLessThan(ProtocolVersion.MINECRAFT_1_20_3)) {
       Preconditions.checkNotNull(id, "packUUID");
       if (this.resourcePackHandler.remove(id)) {
-        connection.write(new RemoveResourcePackPacket(id));
+        this.resourcePackHandler.getDeduplicator().remove(id);
       }
       for (final UUID other : others) {
         if (this.resourcePackHandler.remove(other)) {
-          connection.write(new RemoveResourcePackPacket(other));
+          this.resourcePackHandler.getDeduplicator().remove(other);
         }
       }
     }
