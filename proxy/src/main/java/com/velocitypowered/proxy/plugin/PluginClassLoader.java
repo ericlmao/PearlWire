@@ -23,8 +23,12 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
+import org.pearlwire.proxy.plugin.loader.PluginLibraries;
 
 /**
  * The per-plugin class loader.
@@ -37,8 +41,15 @@ public class PluginClassLoader extends URLClassLoader {
     ClassLoader.registerAsParallelCapable();
   }
 
+  private final PluginLibraries libraries;
+
   public PluginClassLoader(URL[] urls) {
+    this(urls, PluginLibraries.none());
+  }
+
+  public PluginClassLoader(URL[] urls, PluginLibraries libraries) {
     super(urls, Velocity.class.getClassLoader());
+    this.libraries = libraries;
   }
 
   public void addToClassloaders() {
@@ -56,27 +67,50 @@ public class PluginClassLoader extends URLClassLoader {
   @Override
   public void close() throws IOException {
     loaders.remove(this);
-    super.close();
+    try (libraries) {
+      super.close();
+    }
+  }
+
+  @Override
+  public URL getResource(String name) {
+    URL resource = super.getResource(name);
+    return resource != null ? resource : libraries.findResource(name);
+  }
+
+  @Override
+  public Enumeration<URL> getResources(String name) throws IOException {
+    List<URL> resources = Collections.list(super.getResources(name));
+    resources.addAll(Collections.list(libraries.findResources(name)));
+    return Collections.enumeration(resources);
   }
 
   @Override
   protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-    return loadClass0(name, resolve, true);
+    return loadClass0(name, resolve, true, true);
   }
 
-  private Class<?> loadClass0(String name, boolean resolve, boolean checkOther)
-      throws ClassNotFoundException {
+  private Class<?> loadClass0(String name, boolean resolve, boolean checkOther,
+      boolean checkLibraries) throws ClassNotFoundException {
     try {
       return super.loadClass(name, resolve);
     } catch (ClassNotFoundException ignored) {
       // Ignored: we'll try others
     }
 
+    if (checkLibraries) {
+      Class<?> libraryClass = libraries.findClass(name);
+      if (libraryClass != null) {
+        return libraryClass;
+      }
+    }
+
     if (checkOther) {
       for (PluginClassLoader loader : loaders) {
         if (loader != this) {
           try {
-            return loader.loadClass0(name, resolve, false);
+            return loader.loadClass0(name, resolve, false,
+                libraries.canAccess(loader.libraries));
           } catch (ClassNotFoundException ignored) {
             // We're trying others, safe to ignore
           }

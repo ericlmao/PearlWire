@@ -37,6 +37,39 @@ into the directory where you want to run PearlWire. Run it with
 `java -jar <filename>`, replacing `<filename>` with the JAR's name. PearlWire creates a default configuration
 file on first launch.
 
+## Plugin libraries
+
+Plugins can have PearlWire download their libraries instead of bundling them.
+List the Maven coordinates in `@Plugin`:
+
+```java
+@Plugin(id = "example", libraries = {"com.zaxxer:HikariCP:5.1.0"})
+```
+
+For other repositories or local JARs, write a plugin loader. It works like
+[Paper's](https://docs.papermc.io/paper/dev/getting-started/paper-plugins/#loaders):
+
+```java
+@Plugin(id = "example", loader = ExampleLoader.class)
+public class ExamplePlugin {}
+
+public class ExampleLoader implements PluginLoader {
+  @Override
+  public void classloader(PluginClasspathBuilder classpathBuilder) {
+    MavenLibraryResolver resolver = new MavenLibraryResolver();
+    resolver.addRepository(new RemoteRepository.Builder(
+        "example", "default", "https://repo.example.com/releases").build());
+    resolver.addDependency(new Dependency(new DefaultArtifact("com.example:library:1.0"), null));
+    classpathBuilder.addLibrary(resolver);
+  }
+}
+```
+
+A plugin and the plugins that depend on it can use its libraries. PearlWire
+stores them in the `libraries` directory. It downloads the ones in `@Plugin` from
+Google's Maven Central mirror. To use another mirror, set the
+`PEARLWIRE_DEFAULT_CENTRAL_REPOSITORY` environment variable to its URL.
+
 ## License
 
 PearlWire is licensed under the [GNU GPLv3](LICENSE).
@@ -45,3 +78,5 @@ PearlWire is licensed under the [GNU GPLv3](LICENSE).
 
 PearlWire is a fork of Velocity. Thanks to its contributors for the original
 codebase.
+
+The plugin loaders are adapted from [Paper](https://github.com/PaperMC/Paper).

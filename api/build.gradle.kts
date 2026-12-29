@@ -44,6 +44,11 @@ dependencies {
     api(libs.bundles.configurate4)
     api(libs.caffeine)
 
+    // Plugin loaders use the Maven Resolver API to describe libraries
+    api(libs.maven.resolver.provider)
+    implementation(libs.maven.resolver.connector.basic)
+    implementation(libs.maven.resolver.transport.http)
+
     compileOnly(libs.auto.service.annotations)
     annotationProcessor(libs.auto.service)
 }
@@ -56,6 +61,7 @@ tasks {
     }
     withType<Javadoc> {
         exclude("com/velocitypowered/api/plugin/ap/**")
+        exclude("org/pearlwire/api/plugin/ap/**")
 
         val o = options as StandardJavadocDocletOptions
         o.encoding = "UTF-8"
@@ -69,6 +75,7 @@ tasks {
             "https://docs.oracle.com/en/java/javase/25/docs/api/",
             "https://jd.papermc.io/adventure/${libs.adventure.bom.get().version}/",
             "https://www.javadocs.dev/com.github.ben-manes.caffeine/caffeine/${libs.caffeine.get().version}/",
+            "https://www.javadocs.dev/org.apache.maven.resolver/maven-resolver-api/${libs.versions.maven.resolver.get()}/",
         )
 
         o.tags(

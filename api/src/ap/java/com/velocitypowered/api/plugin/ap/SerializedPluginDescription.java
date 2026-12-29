@@ -37,10 +37,13 @@ public final class SerializedPluginDescription {
   private final @Nullable List<Dependency> dependencies;
   private final @Nullable List<String> provides;
   private final String main;
+  private final @Nullable String loader;
+  private final @Nullable List<String> libraries;
 
   private SerializedPluginDescription(String id, String name, String version, String description,
       String url,
-      List<String> authors, List<Dependency> dependencies, List<String> provides, String main) {
+      List<String> authors, List<Dependency> dependencies, List<String> provides, String main,
+      @Nullable String loader, List<String> libraries) {
     Preconditions.checkNotNull(id, "id");
     Preconditions.checkArgument(ID_PATTERN.matcher(id).matches(), "id is not valid");
     this.id = id;
@@ -53,9 +56,12 @@ public final class SerializedPluginDescription {
         dependencies == null || dependencies.isEmpty() ? ImmutableList.of() : dependencies;
     this.provides = provides == null || provides.isEmpty() ? ImmutableList.of() : provides;
     this.main = Preconditions.checkNotNull(main, "main");
+    this.loader = Strings.emptyToNull(loader);
+    this.libraries = libraries == null || libraries.isEmpty() ? ImmutableList.of() : libraries;
   }
 
-  static SerializedPluginDescription from(Plugin plugin, String qualifiedName) {
+  static SerializedPluginDescription from(Plugin plugin, String qualifiedName,
+      @Nullable String loader) {
     List<Dependency> dependencies = new ArrayList<>();
     for (com.velocitypowered.api.plugin.Dependency dependency : plugin.dependencies()) {
       dependencies.add(new Dependency(dependency.id(), dependency.optional()));
@@ -65,7 +71,9 @@ public final class SerializedPluginDescription {
         Arrays.stream(plugin.authors()).filter(author -> !author.isEmpty())
             .collect(Collectors.toList()), dependencies,
         Arrays.stream(plugin.provides()).filter(provided -> !provided.isEmpty())
-            .collect(Collectors.toList()), qualifiedName);
+            .collect(Collectors.toList()), qualifiedName, loader,
+        Arrays.stream(plugin.libraries()).filter(library -> !library.isEmpty())
+            .collect(Collectors.toList()));
   }
 
   public String getId() {
@@ -104,6 +112,14 @@ public final class SerializedPluginDescription {
     return main;
   }
 
+  public @Nullable String getLoader() {
+    return loader;
+  }
+
+  public List<String> getLibraries() {
+    return libraries == null ? ImmutableList.of() : libraries;
+  }
+
   @Override
   public boolean equals(Object o) {
     if (this == o) {
@@ -121,12 +137,15 @@ public final class SerializedPluginDescription {
         && Objects.equals(authors, that.authors)
         && Objects.equals(dependencies, that.dependencies)
         && Objects.equals(provides, that.provides)
-        && Objects.equals(main, that.main);
+        && Objects.equals(main, that.main)
+        && Objects.equals(loader, that.loader)
+        && Objects.equals(libraries, that.libraries);
   }
 
   @Override
   public int hashCode() {
-    return Objects.hash(id, name, version, description, url, authors, dependencies, provides);
+    return Objects.hash(id, name, version, description, url, authors, dependencies, provides,
+        loader, libraries);
   }
 
   @Override
@@ -141,6 +160,8 @@ public final class SerializedPluginDescription {
         + ", dependencies=" + dependencies
         + ", provides=" + provides
         + ", main='" + main + '\''
+        + ", loader='" + loader + '\''
+        + ", libraries=" + libraries
         + '}';
   }
 

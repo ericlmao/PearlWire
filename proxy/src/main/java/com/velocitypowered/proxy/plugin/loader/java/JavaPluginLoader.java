@@ -43,6 +43,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.jar.JarEntry;
 import java.util.jar.JarInputStream;
+import org.pearlwire.proxy.plugin.loader.PluginClasspath;
+import org.pearlwire.proxy.plugin.loader.PluginClasspathResolver;
 
 /**
  * Implements loading a Java plugin.
@@ -51,10 +53,18 @@ public class JavaPluginLoader implements PluginLoader {
 
   private final ProxyServer server;
   private final Path baseDirectory;
+  private final PluginClasspathResolver classpathResolver;
 
+  /**
+   * Creates a new Java plugin loader.
+   *
+   * @param server the proxy
+   * @param baseDirectory the directory plugins keep their data in
+   */
   public JavaPluginLoader(ProxyServer server, Path baseDirectory) {
     this.server = server;
     this.baseDirectory = baseDirectory;
+    this.classpathResolver = new PluginClasspathResolver(baseDirectory);
   }
 
   @Override
@@ -104,10 +114,10 @@ public class JavaPluginLoader implements PluginLoader {
       throw new IllegalArgumentException("Description provided isn't of the Java plugin loader");
     }
 
-    URL pluginJarUrl = candidate.getSource().orElseThrow(
-        () -> new InvalidPluginException("Description provided does not have a source path")
-    ).toUri().toURL();
-    PluginClassLoader loader = new PluginClassLoader(new URL[]{pluginJarUrl});
+    PluginClasspath classpath = classpathResolver.resolve(candidate, candidateInst.getLoaderClass(),
+        candidateInst.getLibraries());
+    PluginClassLoader loader = new PluginClassLoader(classpath.pluginUrls().toArray(URL[]::new),
+        classpath.libraries());
     loader.addToClassloaders();
 
     Class<?> mainClass = loader.loadClass(candidateInst.getMainClass());
@@ -200,7 +210,9 @@ public class JavaPluginLoader implements PluginLoader {
         dependencies,
         description.getProvides(),
         source,
-        description.getMain()
+        description.getMain(),
+        description.getLoader(),
+        description.getLibraries()
     );
   }
 

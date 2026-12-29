@@ -13,6 +13,8 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import org.intellij.lang.annotations.Pattern;
+import org.pearlwire.api.plugin.loader.PluginLoader;
+import org.pearlwire.api.plugin.loader.library.impl.MavenLibraryResolver;
 
 /**
  * Annotation used to describe a Velocity plugin.
@@ -80,4 +82,21 @@ public @interface Plugin {
    * @return the provided IDs
    */
   String[] provides() default {};
+
+  /**
+   * The loader that sets up the classpath of this plugin before it is created.
+   *
+   * @return the loader, or {@link PluginLoader} itself if the plugin has none
+   */
+  Class<? extends PluginLoader> loader() default PluginLoader.class;
+
+  /**
+   * The Maven coordinates of the libraries this plugin needs, such as
+   * {@code com.zaxxer:HikariCP:5.1.0}. The proxy downloads them, and the libraries they need, from
+   * {@link MavenLibraryResolver#MAVEN_CENTRAL_DEFAULT_MIRROR} before the plugin is created. Use a
+   * {@link #loader()} for libraries from other repositories.
+   *
+   * @return the coordinates of the libraries
+   */
+  String[] libraries() default {};
 }

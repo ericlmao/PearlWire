@@ -28,6 +28,7 @@ import javax.lang.model.element.TypeElement;
 import javax.tools.Diagnostic;
 import javax.tools.FileObject;
 import javax.tools.StandardLocation;
+import org.pearlwire.api.plugin.ap.PluginLoaderNames;
 
 /**
  * Annotation processor for Velocity.
@@ -109,7 +110,7 @@ public class PluginAnnotationProcessor extends AbstractProcessor {
 
       // All good, generate the velocity-plugin.json.
       SerializedPluginDescription description = SerializedPluginDescription
-          .from(plugin, qualifiedName.toString());
+          .from(plugin, qualifiedName.toString(), PluginLoaderNames.find(plugin, environment));
       try {
         FileObject object = environment.getFiler()
             .createResource(StandardLocation.CLASS_OUTPUT, "", "velocity-plugin.json");
