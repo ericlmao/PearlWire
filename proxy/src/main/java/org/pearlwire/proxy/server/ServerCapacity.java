@@ -15,7 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-package org.pearlwire.proxy.queue.store;
+package org.pearlwire.proxy.server;
 
 /**
  * A server that is online.

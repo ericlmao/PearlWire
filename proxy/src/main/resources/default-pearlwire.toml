@@ -14,6 +14,22 @@ block-duplicates = true
 # effect if block-duplicates is false.
 match-obfuscated = true
 
+[load-balancing]
+# The servers to spread players over when they join the proxy. An empty list turns this off. For
+# example:
+#   servers = ["lobby-1", "lobby-2"]
+# The proxy pings the servers about every 2 seconds and only sends players to those that are online.
+# If a player can't join the chosen server, the proxy tries the others. If none are left, it uses
+# the "try" list in velocity.toml. Players who join through one of the forced-hosts in velocity.toml
+# still go to the servers of that host.
+servers = []
+
+# How to choose the server:
+#   "LEAST_FULL" - the server with the smallest share of its slots in use. If one of the servers
+#                  hides its player limit, the one with the fewest players
+#   "RANDOM" - any server that is online, no matter how many players it has
+strategy = "LEAST_FULL"
+
 [queue]
 # Should players be able to queue for servers? They wait in the queue with "/queue <server>" until it
 # is their turn, and also while the server is full, offline or restarting. "/leavequeue" leaves the

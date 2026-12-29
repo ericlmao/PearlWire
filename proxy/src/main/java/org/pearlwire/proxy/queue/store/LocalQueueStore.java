@@ -31,6 +31,7 @@ import java.util.TreeSet;
 import java.util.UUID;
 import java.util.function.LongSupplier;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.pearlwire.proxy.server.ServerCapacity;
 
 /**
  * Keeps the queues of a single proxy in memory. Does the same as {@code queue.lua}.

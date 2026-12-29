@@ -15,7 +15,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-package org.pearlwire.proxy.queue;
+package org.pearlwire.proxy.server;
 
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.server.PingOptions;
@@ -30,24 +30,29 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 import org.checkerframework.checker.nullness.qual.Nullable;
-import org.pearlwire.proxy.queue.store.ServerCapacity;
 
 /**
- * Pings the servers of the queues to find out if they are online and have space.
+ * Pings servers to find out if they are online and have space.
  */
-final class ServerMonitor {
+public final class ServerMonitor {
 
   private static final Duration INTERVAL = Duration.ofSeconds(2);
   private static final Duration TIMEOUT = Duration.ofSeconds(3);
-  // Results of servers that nobody queued for in the meantime are too old to use
-  private static final Duration MAX_AGE = INTERVAL.plus(TIMEOUT).plusSeconds(1);
+  /** How long the result of a ping is used if there is no newer one. */
+  static final Duration MAX_AGE = INTERVAL.plus(TIMEOUT).plusSeconds(1);
 
   private final ProxyServer proxy;
   private final LongSupplier clock;
   private final Map<String, Long> lastPings = new ConcurrentHashMap<>();
   private final Map<String, Sample> samples = new ConcurrentHashMap<>();
 
-  ServerMonitor(ProxyServer proxy, LongSupplier clock) {
+  /**
+   * Creates a monitor that has not pinged any servers yet.
+   *
+   * @param proxy the proxy that has the servers
+   * @param clock returns the current time in milliseconds
+   */
+  public ServerMonitor(ProxyServer proxy, LongSupplier clock) {
     this.proxy = proxy;
     this.clock = clock;
   }
@@ -57,7 +62,7 @@ final class ServerMonitor {
    *
    * @param servers the names of the servers
    */
-  void refresh(Collection<String> servers) {
+  public void refresh(Collection<String> servers) {
     long now = this.clock.getAsLong();
     for (String name : servers) {
       Long lastPing = this.lastPings.get(name);
@@ -84,7 +89,7 @@ final class ServerMonitor {
    * @param maxPlayers the configured player limits
    * @return the servers that are online
    */
-  List<ServerCapacity> findOnline(List<String> servers, Map<String, Integer> maxPlayers) {
+  public List<ServerCapacity> findOnline(List<String> servers, Map<String, Integer> maxPlayers) {
     return servers.stream()
         .map(name -> {
           Sample sample = recentSample(name);
@@ -103,7 +108,7 @@ final class ServerMonitor {
    * @param servers the names of the servers
    * @return {@code false} if a server is online or was not pinged yet
    */
-  boolean areOffline(List<String> servers) {
+  public boolean areOffline(List<String> servers) {
     return servers.stream().map(this::recentSample)
         .allMatch(sample -> sample != null && !sample.online());
   }

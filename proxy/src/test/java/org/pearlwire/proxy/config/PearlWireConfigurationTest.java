@@ -33,6 +33,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.pearlwire.proxy.config.LoadBalancingConfiguration.Strategy;
 import org.pearlwire.proxy.config.PearlWireConfiguration.ResourcePacks;
 
 class PearlWireConfigurationTest {
@@ -68,6 +69,36 @@ class PearlWireConfigurationTest {
 
     assertEquals(new ResourcePacks(false, true),
         PearlWireConfiguration.read(path).resourcePacks());
+  }
+
+  @Test
+  void readsLoadBalancingSettings() throws IOException {
+    assertEquals(new LoadBalancingConfiguration(Strategy.RANDOM, List.of("lobby-1", "lobby-2")),
+        readLoadBalancing("""
+            servers = ["Lobby-1", "lobby-2", "lobby-1"]
+            strategy = "random"
+            """));
+  }
+
+  @Test
+  void loadBalancingIsOffByDefault() throws IOException {
+    LoadBalancingConfiguration defaults = PearlWireConfiguration
+        .read(this.directory.resolve("new.toml")).loadBalancing();
+
+    assertEquals(new LoadBalancingConfiguration(Strategy.LEAST_FULL, List.of()), defaults);
+    assertEquals(defaults, readLoadBalancing(""));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"strategy = \"FULLEST\"", "strategy = 1", "servers = \"lobby\""})
+  void rejectsInvalidLoadBalancingSettings(String setting) {
+    assertThrows(IllegalArgumentException.class, () -> readLoadBalancing(setting));
+  }
+
+  private LoadBalancingConfiguration readLoadBalancing(String settings) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, "[load-balancing]\n" + settings);
+    return PearlWireConfiguration.read(path).loadBalancing();
   }
 
   @Test

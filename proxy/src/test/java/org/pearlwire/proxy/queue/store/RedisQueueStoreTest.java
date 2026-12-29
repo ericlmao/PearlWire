@@ -37,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.pearlwire.proxy.config.QueueConfiguration;
+import org.pearlwire.proxy.server.ServerCapacity;
 import redis.clients.jedis.RedisClient;
 
 /**
