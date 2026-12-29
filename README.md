@@ -1,44 +1,36 @@
-# Velocity
+# PearlWire
 
-[![Build Status](https://img.shields.io/github/actions/workflow/status/PaperMC/Velocity/gradle.yml)](https://papermc.io/downloads/velocity)
-[![Join our Discord](https://img.shields.io/discord/289587909051416579.svg?logo=discord&label=)](https://discord.gg/papermc)
+PearlWire is a Minecraft proxy that lets players connect to multiple servers
+through a single address.
 
-A Minecraft server proxy with unparalleled server support, scalability,
-and flexibility.
+## Why did you make PearlWire?
 
-Velocity is licensed under the GPLv3 license.
+I wanted my proxy to do some extra stuff.
 
 ## Goals
 
-* A codebase that is easy to dive into and consistently follows best practices
-  for Java projects as much as reasonably possible.
-* High performance: handle thousands of players on one proxy.
-* A new, refreshing API built from the ground up to be flexible and powerful
-  whilst avoiding design mistakes and suboptimal designs from other proxies.
-* First-class support for Paper, Sponge, Fabric and Forge. (Other implementations
-  may work, but we make every endeavor to support these server implementations
-  specifically.)
-  
+* Keep the Java codebase easy to navigate and maintain.
+* Handle thousands of players on a single proxy.
+* Give plugin developers a flexible API.
+* Support Paper, Sponge, Fabric and Forge.
+
 ## Building
 
-Velocity is built with [Gradle](https://gradle.org). We recommend using the
-wrapper script (`./gradlew`) as our CI builds using it.
-
-It is sufficient to run `./gradlew build` to run the full build cycle.
+Run `./gradlew build` from the repository root. The [Gradle](https://gradle.org)
+wrapper builds PearlWire and runs the tests.
 
 ## Running
 
-Once you've built Velocity, you can copy and run the `-all` JAR from
-`proxy/build/libs`. Velocity will generate a default configuration file
-and you can configure it from there.
+Copy the `-all.jar` file from `proxy/build/libs` into the directory where you
+want to run PearlWire. Run it with `java -jar <filename>`, replacing
+`<filename>` with the JAR's name. PearlWire creates a default configuration
+file on first launch.
 
-Alternatively, you can get the proxy JAR from the [downloads](https://papermc.io/downloads/velocity)
-page.
+## License
 
-# Localisation
+PearlWire is licensed under the [GNU GPLv3](LICENSE).
 
-Translations are handled using [Crowdin](https://papermc-io.crowdin.com/velocity).
-If you want to translate a language not available on Crowdin,
-you might want to ask in the [Discord](https://discord.gg/papermc) about it.
+## Credits
 
-[![CI powered by namespace badge](https://papermc.io/assets/misc/namespace-oss-badge.svg?project=velocity)](https://namespace.so/github-actions/?utm_source=oss&utm_campaign=papermc)
+PearlWire is a fork of Velocity. Thanks to its contributors for the original
+codebase.
