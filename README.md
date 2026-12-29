@@ -7,6 +7,9 @@ through a single address.
 
 I wanted my proxy to do some extra stuff.
 
+## Why not contribute to upstream?
+Chances are they don't want it merged, but I still my stuff.
+
 ## Goals
 
 * Keep the Java codebase easy to navigate and maintain.
