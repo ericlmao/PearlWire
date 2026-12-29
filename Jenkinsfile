@@ -7,6 +7,11 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '25'))
     }
 
+    // Builds on every push the GitHub webhook reports. Jenkins registers a changed trigger on the next run.
+    triggers {
+        githubPush()
+    }
+
     stages {
         stage('Checkout') {
             steps {
