@@ -23,6 +23,7 @@ import com.electronwill.nightconfig.toml.TomlFormat;
 import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Path;
+import java.util.Map;
 
 /**
  * The settings of {@code pearlwire.toml}. They are separate from Velocity's own settings in
@@ -40,7 +41,8 @@ public record PearlWireConfiguration(ResourcePacks resourcePacks, QueueConfigura
 
   /**
    * Reads the configuration. Creates the file with the default settings if it doesn't exist.
-   * Settings that are missing from the file have their default value.
+   * Settings that are missing from the file have their default value. Environment variables can
+   * replace the settings for Redis.
    *
    * @param path the path of the file
    * @return the configuration
@@ -48,6 +50,11 @@ public record PearlWireConfiguration(ResourcePacks resourcePacks, QueueConfigura
    * @throws IllegalArgumentException if a setting has an invalid value
    */
   public static PearlWireConfiguration read(Path path) throws IOException {
+    return read(path, System.getenv());
+  }
+
+  static PearlWireConfiguration read(Path path, Map<String, String> environment)
+      throws IOException {
     URL defaults = PearlWireConfiguration.class.getClassLoader().getResource(DEFAULT_CONFIG);
     if (defaults == null) {
       throw new IOException(DEFAULT_CONFIG + " is missing from the jar");
@@ -60,7 +67,8 @@ public record PearlWireConfiguration(ResourcePacks resourcePacks, QueueConfigura
         .build()) {
       config.load();
       return new PearlWireConfiguration(ResourcePacks.read(config),
-          QueueConfiguration.read(config, TomlFormat.instance().createParser().parse(defaults)));
+          QueueConfiguration.read(config, TomlFormat.instance().createParser().parse(defaults),
+              environment));
     }
   }
 

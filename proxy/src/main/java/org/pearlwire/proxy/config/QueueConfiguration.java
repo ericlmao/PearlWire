@@ -85,11 +85,13 @@ public record QueueConfiguration(
    *
    * @param config the configuration
    * @param defaults the default configuration, for settings that are missing
+   * @param environment the environment variables, which replace settings of {@code queue.redis}
    * @return the section
    * @throws IllegalArgumentException if a setting has an invalid value
    */
-  static QueueConfiguration read(Config config, Config defaults) {
-    Reader reader = new Reader(config, defaults);
+  static QueueConfiguration read(Config config, Config defaults,
+      Map<String, String> environment) {
+    Reader reader = new Reader(config, defaults, environment);
     return new QueueConfiguration(
         reader.get("enabled"),
         reader.get("require-permission"),
@@ -106,7 +108,8 @@ public record QueueConfiguration(
         readCommands(reader),
         reader.table("groups", QueueConfiguration::readGroup),
         reader.table("waiting-servers", QueueConfiguration::lowerCase),
-        reader.table("max-players", value -> toInteger("max-players", value, 0, Integer.MAX_VALUE)),
+        reader.table("max-players", 
+            value -> toInteger("queue.max-players", value, 0, Integer.MAX_VALUE)),
         reader.table("display-names", value -> toMiniMessage("display-names", value)),
         new Redis(
             reader.get("redis.enabled"),
@@ -142,7 +145,8 @@ public record QueueConfiguration(
     String network = reader.get("redis.network");
     // The keys of the network have its name in braces
     if (network.isBlank() || network.contains("{") || network.contains("}")) {
-      throw new IllegalArgumentException("queue.redis.network can't be empty or contain braces");
+      throw new IllegalArgumentException(
+          reader.source("redis.network") + " can't be empty or contain braces");
     }
     return network;
   }
@@ -161,11 +165,11 @@ public record QueueConfiguration(
     }
   }
 
-  private static int toInteger(String name, Object value, int min, int max) {
+  private static int toInteger(String source, Object value, int min, int max) {
     if (!(value instanceof Number number) || number.doubleValue() != Math.rint(number.doubleValue())
         || number.doubleValue() < min || number.doubleValue() > max) {
       throw new IllegalArgumentException(
-          "queue." + name + " has to be a whole number from " + min + " to " + max);
+          source + " has to be a whole number from " + min + " to " + max);
     }
     return number.intValue();
   }
@@ -192,11 +196,18 @@ public record QueueConfiguration(
     }
   }
 
-  private record Reader(Config config, Config defaults) {
+  private record Reader(Config config, Config defaults, Map<String, String> environment) {
+
+    private static final String REDIS = "redis.";
 
     private <T> T get(String name) {
       String path = "queue." + name;
       T defaultValue = this.defaults.get(path);
+      if (isInEnvironment(name)) {
+        @SuppressWarnings("unchecked") // The value has the type of the default value
+        T value = (T) parseVariable(variable(name), defaultValue);
+        return value;
+      }
       T value = this.config.getOrElse(path, defaultValue);
       if (!(defaultValue instanceof Number)
           && !kindOf(defaultValue).isInstance(value)) {
@@ -206,12 +217,45 @@ public record QueueConfiguration(
       return value;
     }
 
+    private Object parseVariable(String variable, Object defaultValue) {
+      String value = this.environment.get(variable);
+      if (defaultValue instanceof Boolean) {
+        return switch (value.strip().toLowerCase(Locale.ROOT)) {
+          case "true" -> true;
+          case "false" -> false;
+          default -> throw new IllegalArgumentException(variable + " has to be true or false");
+        };
+      }
+      if (defaultValue instanceof Number) {
+        try {
+          return Integer.valueOf(value.strip());
+        } catch (NumberFormatException e) {
+          throw new IllegalArgumentException(variable + " has to be a whole number", e);
+        }
+      }
+      return value;
+    }
+
+    /** Checks if an environment variable replaces a setting. Empty variables don't. */
+    private boolean isInEnvironment(String name) {
+      return name.startsWith(REDIS) && !this.environment.getOrDefault(variable(name), "").isEmpty();
+    }
+
+    private static String variable(String name) {
+      return "PEARLWIRE_QUEUE_" + name.replace('.', '_').toUpperCase(Locale.ROOT);
+    }
+
+    /** Returns the name of the environment variable or setting that has the value. */
+    private String source(String name) {
+      return isInEnvironment(name) ? variable(name) : "queue." + name;
+    }
+
     private static Class<?> kindOf(Object value) {
       return value instanceof List ? List.class : value.getClass();
     }
 
     private int integer(String name, int min, int max) {
-      return toInteger(name, get(name), min, max);
+      return toInteger(source(name), get(name), min, max);
     }
 
     private Duration seconds(String name) {

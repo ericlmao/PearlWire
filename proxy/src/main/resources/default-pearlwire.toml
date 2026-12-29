@@ -92,6 +92,10 @@ message-interval = 10
 # Shares the queues between all proxies that use the same Redis server and network name. Use the same
 # [queue] settings on all of them. Redis 6 or newer is required.
 # While Redis is not available, nobody can join a queue or is sent. /server still works.
+# Environment variables have priority over these settings unless they are empty:
+#   PEARLWIRE_QUEUE_REDIS_ENABLED, PEARLWIRE_QUEUE_REDIS_HOST, PEARLWIRE_QUEUE_REDIS_PORT,
+#   PEARLWIRE_QUEUE_REDIS_USERNAME, PEARLWIRE_QUEUE_REDIS_PASSWORD, PEARLWIRE_QUEUE_REDIS_DATABASE,
+#   PEARLWIRE_QUEUE_REDIS_TLS, PEARLWIRE_QUEUE_REDIS_NETWORK
 [queue.redis]
 enabled = false
 host = "127.0.0.1"

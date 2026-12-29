@@ -121,6 +121,12 @@ host = "10.0.0.5"
 password = "secret"
 ```
 
+To keep the Redis credentials out of the file, set environment variables such as
+`PEARLWIRE_QUEUE_REDIS_HOST`, `PEARLWIRE_QUEUE_REDIS_USERNAME` and
+`PEARLWIRE_QUEUE_REDIS_PASSWORD`. Every setting in `[queue.redis]` has one, and it
+has priority over the file unless it is empty. Restart the proxy after you change
+them.
+
 If your `pearlwire.toml` has no `queue` section yet, copy it from the
 [default settings](proxy/src/main/resources/default-pearlwire.toml). Run
 `/velocity reload` after you change it. Players see new commands in their
