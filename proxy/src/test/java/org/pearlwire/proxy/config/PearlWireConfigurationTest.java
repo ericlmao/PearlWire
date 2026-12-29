@@ -234,6 +234,52 @@ class PearlWireConfigurationTest {
     assertTrue(exception.getMessage().startsWith(variable), exception.getMessage());
   }
 
+  @Test
+  void readsServerNotifierSettings() throws IOException {
+    assertEquals(new ServerNotifierConfiguration(false, Duration.ofSeconds(30), 1, "", "<server>"),
+        readServerNotifier("""
+            [server-notifier]
+            enabled = false
+            check-interval = 30
+            failed-checks = 1
+            [server-notifier.messages]
+            online = ""
+            offline = "<server>"
+            """));
+  }
+
+  @Test
+  void usesDefaultsForMissingServerNotifierSettings() throws IOException {
+    ServerNotifierConfiguration defaults = PearlWireConfiguration
+        .read(this.directory.resolve("new.toml")).serverNotifier();
+
+    assertEquals(defaults, readServerNotifier(""));
+    assertTrue(defaults.enabled());
+    assertTrue(defaults.onlineMessage().contains("<server>"));
+    assertTrue(defaults.offlineMessage().contains("<server>"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "server-notifier.enabled = \"yes\"",
+      "server-notifier.check-interval = 0",
+      "server-notifier.failed-checks = 0",
+      "server-notifier.messages.online = \"§aOnline\"",
+      "server-notifier.messages.offline = 1",
+  })
+  void rejectsInvalidServerNotifierSettings(String setting) {
+    IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        () -> readServerNotifier(setting));
+
+    assertTrue(exception.getMessage().startsWith("server-notifier."), exception.getMessage());
+  }
+
+  private ServerNotifierConfiguration readServerNotifier(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).serverNotifier();
+  }
+
   private QueueConfiguration readQueue(String text) throws IOException {
     return readQueue(text, Map.of());
   }

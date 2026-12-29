@@ -121,6 +121,7 @@ import org.pearlwire.proxy.connection.player.resourcepack.ObfuscatedPackRegistry
 import org.pearlwire.proxy.connection.player.resourcepack.PackHashMessageHandler;
 import org.pearlwire.proxy.queue.QueueManager;
 import org.pearlwire.proxy.server.LoadBalancer;
+import org.pearlwire.proxy.server.ServerNotifier;
 
 /**
  * Implementation of {@link ProxyServer}.
@@ -169,6 +170,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
   private final PackHashMessageHandler packHashMessageHandler = new PackHashMessageHandler(this);
   private final QueueManager queueManager = new QueueManager(this);
   private final LoadBalancer loadBalancer = new LoadBalancer(this);
+  private final ServerNotifier serverNotifier = new ServerNotifier(this);
   private @MonotonicNonNull KeyPair serverKeyPair;
   private final ServerMap servers;
   private final VelocityCommandManager commandManager;
@@ -345,6 +347,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     eventManager.fire(new ProxyInitializeEvent()).join();
     queueManager.start();
     loadBalancer.start();
+    serverNotifier.reload();
 
     // init console permissions after plugins are loaded
     console.setupPermissions();
@@ -629,6 +632,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     packHashMessageHandler.onConfigurationLoad();
     queueManager.reload();
     loadBalancer.reload();
+    serverNotifier.reload();
     eventManager.fireAndForget(new ProxyReloadEvent());
     return true;
   }

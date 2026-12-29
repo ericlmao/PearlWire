@@ -157,6 +157,26 @@ commands in their suggestions after they switch servers.
 To test the queues with Redis, set `PEARLWIRE_TEST_REDIS_PORT` to the port of a
 local Redis server when you run the tests.
 
+## Server notifier
+
+Players with the permission `pearlwire.server-notifier` get a message when a
+server goes offline or comes online. Nobody has the permission by default, so give
+it to your staff. The proxy does not report the state that servers have when it
+starts.
+
+You can change the messages and how often the proxy checks the servers in the
+`server-notifier` section of `pearlwire.toml`. Run `/velocity reload` afterwards:
+
+```toml
+[server-notifier]
+check-interval = 5
+failed-checks = 2
+
+[server-notifier.messages]
+online = "<green><server> is now online."
+offline = "<red><server> has gone offline."
+```
+
 ## License
 
 PearlWire is licensed under the [GNU GPLv3](LICENSE).
