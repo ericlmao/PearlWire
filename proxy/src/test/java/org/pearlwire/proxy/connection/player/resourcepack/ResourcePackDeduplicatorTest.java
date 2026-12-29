@@ -63,6 +63,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pearlwire.proxy.config.PearlWireConfiguration;
 
@@ -585,8 +586,9 @@ class ResourcePackDeduplicatorTest {
     client.assertReceived("send base", "send other", "send obfuscated");
   }
 
-  @Test
-  void removesPackThatWasForgottenBecauseOfLateResponse() {
+  @ParameterizedTest
+  @EnumSource(value = Status.class, names = {"ACCEPTED", "DOWNLOADED", "SUCCESSFUL"})
+  void removesPackThatWasForgottenBecauseOfLateResponse(Status status) {
     load(lobby, pack("base", BASE));
     send(lobby, pack("pack", OVERLAY));
     removeAll();
@@ -595,7 +597,7 @@ class ResourcePackDeduplicatorTest {
     ResourcePackResponsePacket late =
         new ResourcePackResponsePacket(id("pack"), "", Status.FAILED_DOWNLOAD);
     assertTrue(deduplicator.onResponse(late));
-    respond("pack", Status.SUCCESSFUL);
+    respond("pack", status);
     load(survival, pack("base", BASE));
 
     removeAll();

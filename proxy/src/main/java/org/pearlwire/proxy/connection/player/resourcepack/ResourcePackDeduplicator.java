@@ -179,8 +179,8 @@ public final class ResourcePackDeduplicator {
     ClientPack pack = findByClientId(response.getId());
     if (pack == null) {
       // A late response to a pack that had the same ID can make this class forget the new one
-      this.mayHaveUnknownPacks |=
-          response.getStatus() == PlayerResourcePackStatusEvent.Status.SUCCESSFUL;
+      this.mayHaveUnknownPacks |= response.getStatus().isIntermediate()
+          || response.getStatus() == PlayerResourcePackStatusEvent.Status.SUCCESSFUL;
       return true;
     }
     UUID expectedId = this.expectedPacks.entrySet().stream()
