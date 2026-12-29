@@ -285,15 +285,12 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
       if (serverResourcePackRemoveEvent.getResult().isAllowed()) {
         final ConnectedPlayer player = serverConn.getPlayer();
         final ResourcePackHandler handler = player.resourcePackHandler();
-        if (handler.getDeduplicator().handleRemoval(packet.getId(), serverConn)) {
-          return;
-        }
         if (packet.getId() != null) {
           handler.remove(packet.getId());
         } else {
           handler.clearAppliedResourcePacks();
         }
-        playerConnection.write(packet);
+        handler.getDeduplicator().removeForServer(packet.getId());
       }
     }, playerConnection.eventLoop()).exceptionally((ex) -> {
       logger.error("Exception while handling resource pack remove for {}", playerConnection, ex);

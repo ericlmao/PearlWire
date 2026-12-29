@@ -18,6 +18,8 @@
 package com.velocitypowered.proxy.connection.backend;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
@@ -34,9 +36,9 @@ import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.config.VelocityConfiguration;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.MinecraftSessionHandler;
+import com.velocitypowered.proxy.connection.client.ClientConfigSessionHandler;
 import com.velocitypowered.proxy.connection.client.ClientPlaySessionHandler;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
-import com.velocitypowered.proxy.connection.player.resourcepack.ResourcePackResponseBundle;
 import com.velocitypowered.proxy.connection.player.resourcepack.handler.ResourcePackHandler;
 import com.velocitypowered.proxy.event.VelocityEventManager;
 import com.velocitypowered.proxy.protocol.StateRegistry;
@@ -80,7 +82,9 @@ class BackendResourcePackTest {
   private final FakePluginManager pluginManager = new FakePluginManager();
   private final VelocityEventManager eventManager = new VelocityEventManager(pluginManager);
   private VelocityServer server;
+  private ConnectedPlayer player;
   private ResourcePackHandler packs;
+  private MinecraftSessionHandler clientHandler;
 
   @BeforeEach
   void setUp() {
@@ -99,11 +103,12 @@ class BackendResourcePackTest {
     when(client.getActiveSessionHandler()).thenReturn(mock(ClientPlaySessionHandler.class));
     when(client.getState()).thenReturn(StateRegistry.PLAY);
 
-    ConnectedPlayer player = mock(ConnectedPlayer.class);
+    player = mock(ConnectedPlayer.class);
     when(player.getProtocolVersion()).thenReturn(ProtocolVersion.MINECRAFT_1_20_3);
     when(player.getConnection()).thenReturn(client);
     packs = ResourcePackHandler.create(player, server);
     when(player.resourcePackHandler()).thenReturn(packs);
+    clientHandler = new ClientPlaySessionHandler(server, player);
     when(serverConnection.getPlayer()).thenReturn(player);
     MinecraftConnection backend = connection(sentToServer);
     when(serverConnection.getConnection()).thenReturn(backend);
@@ -131,6 +136,9 @@ class BackendResourcePackTest {
       announcements.add(event);
       event.setResult(PluginMessageEvent.ForwardResult.handled());
     });
+    if (configuration) {
+      clientHandler = new ClientConfigSessionHandler(server, player);
+    }
     load(OLD_ID, OLD_HASH);
 
     MinecraftSessionHandler handler = configuration
@@ -149,6 +157,17 @@ class BackendResourcePackTest {
             .toList());
     assertTrue(sentToServer.stream()
         .allMatch(packet -> ((ResourcePackResponsePacket) packet).getId().equals(NEW_ID)));
+
+    // The client still uses the old ID for the pack, but the server may use it for another one
+    handler.handle(request(OLD_ID, "d".repeat(40)));
+    channel.runPendingTasks();
+    UUID clientId = ((ResourcePackRequestPacket) sentToClient.getFirst()).getId();
+    assertNotEquals(OLD_ID, clientId);
+    ResourcePackResponsePacket response =
+        new ResourcePackResponsePacket(clientId, "", Status.SUCCESSFUL);
+    assertFalse(clientHandler.handle(response));
+    assertEquals(OLD_ID, response.getId());
+    assertTrue(packs.remove(OLD_ID));
   }
 
   @Test
@@ -175,7 +194,7 @@ class BackendResourcePackTest {
 
   private void load(UUID id, String hash) {
     packs.queueResourcePack(request(id, hash).toServerPromptedPack());
-    packs.onResourcePackResponse(new ResourcePackResponseBundle(id, "", Status.SUCCESSFUL));
+    clientHandler.handle(new ResourcePackResponsePacket(id, "", Status.SUCCESSFUL));
     sentToClient.clear();
   }
 

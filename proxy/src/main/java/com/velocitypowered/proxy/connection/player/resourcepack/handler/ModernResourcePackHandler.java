@@ -24,7 +24,6 @@ import com.velocitypowered.api.proxy.player.ResourcePackInfo;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
 import com.velocitypowered.proxy.connection.player.resourcepack.ResourcePackResponseBundle;
-import io.netty.channel.EventLoop;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.LinkedList;
@@ -52,8 +51,10 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
 
   @Override
   public @Nullable ResourcePackInfo getFirstAppliedPack() {
-    final Collection<ResourcePackInfo> applied = getAppliedResourcePacks();
-    return applied.isEmpty() ? null : applied.iterator().next();
+    if (appliedResourcePacks.isEmpty()) {
+      return null;
+    }
+    return appliedResourcePacks.values().iterator().next();
   }
 
   @Override
@@ -66,9 +67,7 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
 
   @Override
   public @NotNull Collection<ResourcePackInfo> getAppliedResourcePacks() {
-    return appliedResourcePacks.values().stream()
-        .filter(pack -> !deduplicator.isRemovalRequested(pack.getId()))
-        .toList();
+    return List.copyOf(appliedResourcePacks.values());
   }
 
   @Override
@@ -81,26 +80,16 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
     this.outstandingResourcePacks.clear();
     this.pendingResourcePacks.clear();
     this.appliedResourcePacks.clear();
-    this.deduplicator.onClear();
   }
 
   @Override
   public boolean remove(final @NotNull UUID uuid) {
     outstandingResourcePacks.removeAll(uuid);
-    deduplicator.onRemove(uuid);
     return appliedResourcePacks.remove(uuid) != null | pendingResourcePacks.remove(uuid) != null;
   }
 
   @Override
   public void queueResourcePack(final @NotNull ResourcePackInfo info) {
-    // Plugins may call this from any thread, but the packets must be in the order of the changes
-    final EventLoop eventLoop = player.getConnection().eventLoop();
-    if (!eventLoop.inEventLoop()) {
-      eventLoop.execute(() -> queueResourcePack(info));
-      return;
-    }
-
-    deduplicator.beforeQueue(info.getId());
     final List<ResourcePackInfo> outstandingResourcePacks =
         this.outstandingResourcePacks.get(info.getId());
     outstandingResourcePacks.add(info);
@@ -116,6 +105,20 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
     } else {
       super.queueResourcePack(request);
     }
+  }
+
+  /**
+   * Checks if a pack with this ID was sent and the client hasn't loaded it yet.
+   */
+  public boolean isWaitingForResponse(final @NotNull UUID uuid) {
+    return !outstandingResourcePacks.get(uuid).isEmpty();
+  }
+
+  /**
+   * Adds a pack that the client already has.
+   */
+  public void addAppliedPack(final @NotNull ResourcePackInfo info) {
+    appliedResourcePacks.put(info.getId(), info);
   }
 
   private void tickResourcePackQueue(final @NotNull UUID uuid) {
@@ -136,7 +139,6 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
     final boolean peek = bundle.status().isIntermediate();
     final ResourcePackInfo queued = outstandingResourcePacks.isEmpty() ? null :
         peek ? outstandingResourcePacks.getFirst() : outstandingResourcePacks.removeFirst();
-    deduplicator.onResponse(uuid, bundle.status());
 
     server.getEventManager()
             .fire(new PlayerResourcePackStatusEvent(this.player, uuid, bundle.status(), queued))
@@ -198,8 +200,7 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
       return false;
     }
     for (final Map.Entry<UUID, ResourcePackInfo> appliedPack : appliedResourcePacks.entrySet()) {
-      if (Arrays.equals(appliedPack.getValue().getHash(), hash)
-          && !deduplicator.isRemovalRequested(appliedPack.getKey())) {
+      if (Arrays.equals(appliedPack.getValue().getHash(), hash)) {
         return true;
       }
     }

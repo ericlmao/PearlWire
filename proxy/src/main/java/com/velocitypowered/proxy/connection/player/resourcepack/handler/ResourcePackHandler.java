@@ -120,8 +120,7 @@ public abstract sealed class ResourcePackHandler
     request.setPrompt(queued.getPrompt() == null ? null :
             new ComponentHolder(player.getProtocolVersion(), player.translateMessage(queued.getPrompt())));
 
-    deduplicator.beforeSend(queued);
-    player.getConnection().write(request);
+    deduplicator.send(queued, request);
   }
 
   /**

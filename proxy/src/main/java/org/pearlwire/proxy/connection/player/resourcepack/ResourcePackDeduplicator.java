@@ -19,21 +19,23 @@ package org.pearlwire.proxy.connection.player.resourcepack;
 
 import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent;
 import com.velocitypowered.api.network.HandshakeIntent;
-import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.proxy.player.ResourcePackInfo;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
+import com.velocitypowered.proxy.connection.player.resourcepack.handler.ModernResourcePackHandler;
 import com.velocitypowered.proxy.connection.player.resourcepack.handler.ResourcePackHandler;
 import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.RemoveResourcePackPacket;
+import com.velocitypowered.proxy.protocol.packet.ResourcePackRequestPacket;
+import com.velocitypowered.proxy.protocol.packet.ResourcePackResponsePacket;
+import io.netty.channel.EventLoop;
 import io.netty.util.concurrent.ScheduledFuture;
+import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import org.checkerframework.checker.nullness.qual.Nullable;
@@ -47,6 +49,10 @@ import org.pearlwire.proxy.config.PearlWireConfiguration;
  * removed packs for a moment. If the server sends one of them again, nothing happens on the client.
  * The others are removed once the server sends a different pack or the time is over.</p>
  *
+ * <p>All packets about packs go through this class, because the client may know a pack by another
+ * ID than the server it is on. The rest of the proxy only sees the IDs that servers and plugins
+ * use.</p>
+ *
  * <p>The client applies packs in the order in which it receives them, so later packs override
  * earlier ones. A pack is only kept if that doesn't change the order of the packs that the server
  * sends. Packs of the previous server that the new one didn't remove keep their place.</p>
@@ -58,11 +64,15 @@ public final class ResourcePackDeduplicator {
   private final ConnectedPlayer player;
   private final VelocityServer server;
   private final ResourcePackHandler handler;
-  private final boolean supportsMultiplePacks;
+  // Only for clients that support multiple packs. The state below is only used for them, and only
+  // on the event loop.
+  private final @Nullable ModernResourcePackHandler modernHandler;
 
-  // The packs of the client by the ID it knows them by, from the lowest to the highest priority.
-  // Only used for clients that support multiple packs.
-  private final Map<UUID, ClientPack> packs = new LinkedHashMap<>();
+  // The packs of the client, from the lowest to the highest priority
+  private final List<ClientPack> clientPacks = new ArrayList<>();
+  // What the client would have if every packet was passed on, by the IDs that servers and plugins
+  // use. Packs of the client that are not in here will be removed.
+  private final Map<UUID, ExpectedPack> expectedPacks = new LinkedHashMap<>();
   private @Nullable VelocityServerConnection currentServer;
   private @Nullable ScheduledFuture<?> removalTask;
   // A client that was transferred from another proxy may have packs that this proxy didn't send
@@ -80,8 +90,7 @@ public final class ResourcePackDeduplicator {
     this.player = player;
     this.server = server;
     this.handler = handler;
-    this.supportsMultiplePacks =
-        player.getProtocolVersion().noLessThan(ProtocolVersion.MINECRAFT_1_20_3);
+    this.modernHandler = handler instanceof ModernResourcePackHandler modern ? modern : null;
     this.mayHaveUnknownPacks = player.getHandshakeIntent() == HandshakeIntent.TRANSFER;
   }
 
@@ -93,78 +102,98 @@ public final class ResourcePackDeduplicator {
    * @param connection the connection to the server
    * @return {@code true} if the client keeps the pack it has
    */
-  public synchronized boolean keepsPack(ResourcePackInfo pack,
-      VelocityServerConnection connection) {
+  public boolean keepsPack(ResourcePackInfo pack, VelocityServerConnection connection) {
+    setCurrentServer(connection);
     if (!settings().blockDuplicates()) {
       return this.handler.hasPackAppliedByHash(pack.getHash());
     }
-    if (!this.supportsMultiplePacks) {
+    if (this.modernHandler == null) {
       return this.handler.getAppliedResourcePacks().stream()
-          .anyMatch(applied -> isSameContent(applied, pack));
+          .anyMatch(applied -> isSameContent(applied.getHash(), pack.getHash()));
+    }
+    if (this.modernHandler.isWaitingForResponse(pack.getId())) {
+      return false;
     }
 
-    setCurrentServer(connection);
     ClientPack duplicate = findDuplicate(pack);
-    if (duplicate != null && !duplicate.sentByCurrentServer && isInWrongPlace(duplicate)) {
-      // A pack that a plugin still uses stays, and the server gets its own
-      if (!duplicate.usedByPlugin) {
-        removeFromClient(duplicate);
-      }
+    if (duplicate == null || isInWrongPlace(duplicate, pack)) {
       return false;
     }
-    if (duplicate == null) {
-      return false;
+    ExpectedPack replaced = this.expectedPacks.put(pack.getId(),
+        new ExpectedPack(duplicate, pack.getHash(), Sender.CURRENT_SERVER));
+    if (replaced != null) {
+      removeIfUnused(replaced.pack(), true);
     }
-
-    if (!duplicate.sentByCurrentServer) {
-      duplicate.serverIds.clear();
-      if (duplicate.usedByPlugin) {
-        duplicate.serverIds.add(duplicate.info.getId());
-      }
-      duplicate.sentByCurrentServer = true;
-      duplicate.removalRequested = false;
-    }
-    releaseServerId(pack.getId(), duplicate);
-    duplicate.serverIds.add(pack.getId());
+    this.modernHandler.addAppliedPack(pack);
     return true;
   }
 
   /**
-   * Handles the request of a server to remove packs.
+   * Sends a pack to the client.
    *
-   * @param serverId the ID the server uses for the pack, {@code null} to remove all packs
-   * @param connection the connection to the server
-   * @return {@code true} if the request was handled, {@code false} if the caller has to remove the
-   *     packs
+   * @param pack the pack
+   * @param request the packet to send
    */
-  public synchronized boolean handleRemoval(@Nullable UUID serverId,
-      VelocityServerConnection connection) {
-    if (!this.supportsMultiplePacks) {
-      return false;
+  public void send(ResourcePackInfo pack, ResourcePackRequestPacket request) {
+    if (this.modernHandler == null) {
+      this.player.getConnection().write(request);
+      return;
     }
+    runInEventLoop(() -> {
+      request.setId(addToClient(pack));
+      this.player.getConnection().write(request);
+    });
+  }
 
-    setCurrentServer(connection);
-    if (serverId == null) {
-      if (!settings().blockDuplicates() || this.mayHaveUnknownPacks
-          || this.packs.values().stream().noneMatch(ClientPack::canBeKept)) {
-        return false;
-      }
-      List.copyOf(this.packs.values()).forEach(this::requestRemoval);
+  /**
+   * Removes a pack that a plugin doesn't want the client to have anymore.
+   *
+   * @param id the ID of the pack, {@code null} to remove all packs
+   */
+  public void remove(@Nullable UUID id) {
+    runInEventLoop(() -> removeExpected(id, false));
+  }
+
+  /**
+   * Removes a pack for a server. The client keeps it for a moment if the server may send it again.
+   *
+   * @param id the ID of the pack, {@code null} to remove all packs
+   */
+  public void removeForServer(@Nullable UUID id) {
+    runInEventLoop(() -> removeExpected(id, settings().blockDuplicates()));
+  }
+
+  /**
+   * Handles the response of the client to a pack, and changes the ID in the packet to the one that
+   * the server or plugin uses.
+   *
+   * @param response the response
+   * @return {@code false} if the response must be ignored, because the pack was removed
+   */
+  public boolean onResponse(ResourcePackResponsePacket response) {
+    if (this.modernHandler == null) {
       return true;
     }
-
-    ClientPack pack = findByServerId(serverId);
+    ClientPack pack = findByClientId(response.getId());
     if (pack == null) {
-      // If the client has a pack with this ID, the server now uses that pack with another ID
-      return this.packs.containsKey(serverId);
+      return true;
     }
-    pack.removeServerId(serverId);
-    if (pack.serverIds.isEmpty()) {
-      requestRemoval(pack);
-    } else if (pack.usedByPlugin && pack.serverIds.size() == 1) {
-      // Only the plugin still uses the pack
-      pack.sentByCurrentServer = false;
+    UUID expectedId = this.expectedPacks.entrySet().stream()
+        .filter(expected -> expected.getValue().pack() == pack)
+        .map(Map.Entry::getKey)
+        .findFirst().orElse(null);
+
+    if (response.getStatus() == PlayerResourcePackStatusEvent.Status.SUCCESSFUL) {
+      pack.loaded = true;
+    } else if (!response.getStatus().isIntermediate()) {
+      this.clientPacks.remove(pack);
+      this.expectedPacks.values().removeIf(expected -> expected.pack() == pack);
     }
+    if (expectedId == null) {
+      // The client reports loaded packs again when it loads another one
+      return false;
+    }
+    response.setId(expectedId);
     return true;
   }
 
@@ -172,195 +201,113 @@ public final class ResourcePackDeduplicator {
    * Restarts the time in which a server can send removed packs again, because the player just
    * finished joining it.
    */
-  public synchronized void onServerJoin() {
-    if (this.packs.values().stream().anyMatch(pack -> pack.removalRequested)) {
+  public void onServerJoin() {
+    if (!this.clientPacks.stream().allMatch(this::isExpected)) {
       scheduleRemoval();
     }
-  }
-
-  /**
-   * Called before a pack is queued, because the client will replace the pack with the same ID.
-   *
-   * @param id the ID of the new pack
-   */
-  public synchronized void beforeQueue(UUID id) {
-    if (isSharedWithServer(id)) {
-      separateFromServer(id);
-    }
-  }
-
-  /**
-   * Called before a pack is sent to the client.
-   *
-   * @param pack the pack
-   */
-  public synchronized void beforeSend(ResourcePackInfo pack) {
-    if (!this.supportsMultiplePacks) {
-      return;
-    }
-
-    // The client replaces the pack with the same ID by itself
-    this.packs.remove(pack.getId());
-    releaseServerId(pack.getId(), null);
-    // The removed packs would be below the new one, which is not what the server would expect if it
-    // sent them again
-    removeRequestedPacks();
-    this.packs.put(pack.getId(), new ClientPack(pack));
-  }
-
-  /**
-   * Called when the client reports the status of a pack.
-   *
-   * @param id the ID of the pack
-   * @param status the status
-   */
-  public synchronized void onResponse(UUID id, PlayerResourcePackStatusEvent.Status status) {
-    if (status == PlayerResourcePackStatusEvent.Status.SUCCESSFUL) {
-      ClientPack pack = this.packs.get(id);
-      if (pack != null) {
-        pack.loaded = true;
-      }
-    } else if (!status.isIntermediate()) {
-      this.packs.remove(id);
-    }
-  }
-
-  /**
-   * Called when a pack is removed from the client.
-   *
-   * @param id the ID of the pack
-   */
-  public synchronized void onRemove(UUID id) {
-    if (!isSharedWithServer(id)) {
-      this.packs.remove(id);
-      return;
-    }
-
-    // A plugin removes its pack, but the server also uses it
-    ClientPack pack = this.packs.get(id);
-    this.player.getConnection().eventLoop().execute(() -> {
-      synchronized (this) {
-        beforeQueue(id);
-        this.packs.remove(id, pack);
-      }
-    });
-  }
-
-  /**
-   * Called when all packs are removed from the client.
-   */
-  public synchronized void onClear() {
-    this.packs.clear();
-    this.mayHaveUnknownPacks = false;
-  }
-
-  /**
-   * Checks if a server has removed a pack that the client still has.
-   *
-   * @param id the ID of the pack
-   * @return {@code true} if the pack will be removed unless the server sends it again
-   */
-  public synchronized boolean isRemovalRequested(UUID id) {
-    ClientPack pack = this.packs.get(id);
-    return pack != null && pack.removalRequested;
   }
 
   private void setCurrentServer(VelocityServerConnection connection) {
     if (this.currentServer != connection) {
       this.currentServer = connection;
-      this.packs.values().forEach(pack -> pack.sentByCurrentServer = false);
+      this.expectedPacks.replaceAll((id, expected) -> expected.sender() == Sender.CURRENT_SERVER
+          ? new ExpectedPack(expected.pack(), expected.hash(), Sender.PREVIOUS_SERVER)
+          : expected);
     }
   }
 
   private @Nullable ClientPack findDuplicate(ResourcePackInfo pack) {
-    ClientPack duplicate = null;
-    for (ClientPack candidate : this.packs.values()) {
-      if (candidate.loaded && isSameContent(candidate.info, pack)) {
-        duplicate = candidate;
-      }
-    }
-    return duplicate;
+    return this.clientPacks.reversed().stream()
+        .filter(candidate -> candidate.loaded && isSameContent(candidate.hash, pack.getHash()))
+        .findFirst().orElse(null);
   }
 
   /**
-   * Checks if a pack is below others that the current server expects it to override.
+   * Checks if a pack of the client is below others that it would override if the server's pack was
+   * sent.
    */
-  private boolean isInWrongPlace(ClientPack pack) {
-    boolean above = false;
-    for (ClientPack other : this.packs.values()) {
-      if (above && (other.sentByCurrentServer
-          || (pack.removalRequested && other.usedByPlugin))) {
-        return true;
-      }
-      above |= other == pack;
+  private boolean isInWrongPlace(ClientPack duplicate, ResourcePackInfo pack) {
+    List<ExpectedPack> sentByCurrentServer = this.expectedPacks.values().stream()
+        .filter(expected -> expected.pack() == duplicate
+            && expected.sender() == Sender.CURRENT_SERVER)
+        .toList();
+    if (sentByCurrentServer.stream()
+        .anyMatch(expected -> Arrays.equals(expected.hash(), pack.getHash()))) {
+      // Velocity also ignores it when a server sends the same file twice
+      return false;
     }
-    return false;
+
+    // If only others sent the pack so far, it may stay below their packs
+    boolean belongsOnTop = !sentByCurrentServer.isEmpty() || !isExpected(duplicate);
+    List<ClientPack> packsAbove = this.clientPacks.subList(
+        this.clientPacks.indexOf(duplicate) + 1, this.clientPacks.size());
+    return this.expectedPacks.entrySet().stream()
+        .filter(expected -> !expected.getKey().equals(pack.getId()))
+        .map(Map.Entry::getValue)
+        .filter(expected -> packsAbove.contains(expected.pack()))
+        .anyMatch(expected -> belongsOnTop || expected.sender() == Sender.CURRENT_SERVER);
   }
 
   /**
-   * Checks if the current server knows the pack with the given client ID by another ID.
+   * Adds a pack that is about to be sent.
+   *
+   * @return the ID to send it with
    */
-  private boolean isSharedWithServer(UUID clientId) {
-    ClientPack pack = this.packs.get(clientId);
-    return pack != null && pack.sentByCurrentServer
-        && pack.serverIds.stream().anyMatch(serverId -> !serverId.equals(clientId));
+  private UUID addToClient(ResourcePackInfo pack) {
+    this.expectedPacks.remove(pack.getId());
+    // The client replaces the pack with the same ID by itself
+    this.clientPacks.removeIf(
+        replaced -> replaced.clientId.equals(pack.getId()) && !isExpected(replaced));
+    // The removed packs would be below the new one, which is not what the server would expect if it
+    // sent them again
+    removeUnusedPacks(false);
+
+    // The client may know a pack by this ID that the server knows by another one
+    UUID clientId = findByClientId(pack.getId()) == null ? pack.getId() : UUID.randomUUID();
+    ClientPack added = new ClientPack(clientId, pack.getHash());
+    this.clientPacks.add(added);
+    this.expectedPacks.put(pack.getId(), new ExpectedPack(added, pack.getHash(),
+        pack.getOriginalOrigin() == ResourcePackInfo.Origin.PLUGIN_ON_PROXY
+            ? Sender.PLUGIN : Sender.CURRENT_SERVER));
+    return clientId;
   }
 
-  /**
-   * Makes sure that the current server doesn't lose a pack when the client ID of the pack is used
-   * for something else. This is rare, so it simply sends all packs of the server again with the IDs
-   * the server uses. That keeps their order and avoids further conflicts between the IDs.
-   */
-  private void separateFromServer(UUID clientId) {
-    this.packs.get(clientId).removeServerId(clientId);
-    List<ClientPack> serverPacks =
-        this.packs.values().stream().filter(pack -> pack.sentByCurrentServer).toList();
-    serverPacks.forEach(this::removeFromClient);
-
-    for (ClientPack pack : serverPacks) {
-      ResourcePackInfo info = pack.info;
-      boolean hasServerId = pack.serverIds.contains(info.getId());
-      if (pack.loaded || !hasServerId) {
-        // The server already knows that the pack is loaded, so it must not get the new response.
-        // The proxy handles the responses to packs that don't come from a server.
-        info = info.asBuilder()
-            .setId(hasServerId ? info.getId() : pack.serverIds.iterator().next())
-            .build();
+  private void removeExpected(@Nullable UUID id, boolean mayBeSentAgain) {
+    if (id != null) {
+      ExpectedPack removed = this.expectedPacks.remove(id);
+      if (removed != null) {
+        removeIfUnused(removed.pack(), mayBeSentAgain);
+      } else if (findByClientId(id) == null) {
+        this.player.getConnection().write(new RemoveResourcePackPacket(id));
       }
-      this.handler.queueResourcePack(info);
-
-      ClientPack sentAgain = this.packs.get(info.getId());
-      sentAgain.serverIds.addAll(pack.serverIds);
-      sentAgain.sentByCurrentServer = true;
-      sentAgain.usedByPlugin = pack.usedByPlugin;
-    }
-  }
-
-  /**
-   * Called when a server uses an ID for a new pack. The pack that had the ID before is removed
-   * unless the server also knows it by another ID.
-   */
-  private void releaseServerId(UUID serverId, @Nullable ClientPack newOwner) {
-    for (ClientPack pack : List.copyOf(this.packs.values())) {
-      if (pack != newOwner && pack.serverIds.contains(serverId)) {
-        pack.removeServerId(serverId);
-        if (pack.serverIds.isEmpty()) {
-          removeFromClient(pack);
-        }
-      }
-    }
-  }
-
-  private void requestRemoval(ClientPack pack) {
-    if (!pack.canBeKept() || !settings().blockDuplicates()) {
-      removeFromClient(pack);
       return;
     }
-    pack.serverIds.clear();
-    pack.sentByCurrentServer = false;
-    pack.usedByPlugin = false;
-    pack.removalRequested = true;
-    scheduleRemoval();
+
+    this.expectedPacks.clear();
+    if (mayBeSentAgain && !this.mayHaveUnknownPacks
+        && this.clientPacks.stream().anyMatch(ClientPack::canBeKept)) {
+      removeUnusedPacks(true);
+      return;
+    }
+    this.clientPacks.clear();
+    this.mayHaveUnknownPacks = false;
+    this.player.getConnection().write(new RemoveResourcePackPacket());
+  }
+
+  private void removeUnusedPacks(boolean mayBeSentAgain) {
+    List.copyOf(this.clientPacks).forEach(pack -> removeIfUnused(pack, mayBeSentAgain));
+  }
+
+  private void removeIfUnused(ClientPack pack, boolean mayBeSentAgain) {
+    if (isExpected(pack)) {
+      return;
+    }
+    if (mayBeSentAgain && pack.canBeKept()) {
+      scheduleRemoval();
+      return;
+    }
+    this.clientPacks.remove(pack);
+    this.player.getConnection().write(new RemoveResourcePackPacket(pack.clientId));
   }
 
   private void scheduleRemoval() {
@@ -371,7 +318,7 @@ public final class ResourcePackDeduplicator {
         .schedule(this::onRemovalDelayOver, REMOVAL_DELAY_SECONDS, TimeUnit.SECONDS);
   }
 
-  private synchronized void onRemovalDelayOver() {
+  private void onRemovalDelayOver() {
     if (this.player.getConnection().isClosed()) {
       return;
     }
@@ -381,43 +328,51 @@ public final class ResourcePackDeduplicator {
       onServerJoin();
       return;
     }
-    removeRequestedPacks();
+    removeUnusedPacks(false);
   }
 
-  private void removeRequestedPacks() {
-    for (ClientPack pack : List.copyOf(this.packs.values())) {
-      if (pack.removalRequested) {
-        removeFromClient(pack);
-      }
+  private void runInEventLoop(Runnable task) {
+    // Plugins may use any thread. The packets must arrive in the order of the changes.
+    EventLoop eventLoop = this.player.getConnection().eventLoop();
+    if (eventLoop.inEventLoop()) {
+      task.run();
+    } else {
+      eventLoop.execute(task);
     }
   }
 
-  private void removeFromClient(ClientPack pack) {
-    UUID id = pack.info.getId();
-    this.packs.remove(id);
-    this.handler.remove(id);
-    this.player.getConnection().write(new RemoveResourcePackPacket(id));
+  private @Nullable ClientPack findByClientId(UUID clientId) {
+    return this.clientPacks.stream()
+        .filter(pack -> pack.clientId.equals(clientId))
+        .findFirst().orElse(null);
   }
 
-  private @Nullable ClientPack findByServerId(UUID serverId) {
-    for (ClientPack pack : this.packs.values()) {
-      if (pack.serverIds.contains(serverId)) {
-        return pack;
-      }
-    }
-    return null;
+  private boolean isExpected(ClientPack pack) {
+    return this.expectedPacks.values().stream().anyMatch(expected -> expected.pack() == pack);
   }
 
-  private boolean isSameContent(ResourcePackInfo first, ResourcePackInfo second) {
+  private boolean isSameContent(byte @Nullable [] first, byte @Nullable [] second) {
     if (settings().usesObfuscatedHashes()) {
-      return this.server.getObfuscatedPackRegistry()
-          .isSameContent(first.getHash(), second.getHash());
+      return this.server.getObfuscatedPackRegistry().isSameContent(first, second);
     }
-    return first.getHash() != null && Arrays.equals(first.getHash(), second.getHash());
+    return first != null && Arrays.equals(first, second);
   }
 
   private PearlWireConfiguration.ResourcePacks settings() {
     return this.server.getPearlWireConfiguration().resourcePacks();
+  }
+
+  private enum Sender {
+    CURRENT_SERVER,
+    PREVIOUS_SERVER,
+    PLUGIN
+  }
+
+  /**
+   * A pack that a server or plugin expects the client to have. If it is obfuscated, its hash may
+   * differ from the one of the client's pack.
+   */
+  private record ExpectedPack(ClientPack pack, byte @Nullable [] hash, Sender sender) {
   }
 
   /**
@@ -425,32 +380,17 @@ public final class ResourcePackDeduplicator {
    */
   private static final class ClientPack {
 
-    private final ResourcePackInfo info;
-    // The IDs the current server uses for the pack. They differ from the ID of the client if
-    // another server sent the pack first.
-    private final Set<UUID> serverIds = new HashSet<>();
-    private boolean sentByCurrentServer;
-    // Whether a plugin on the proxy sent the pack. Its ID is one of the server IDs then.
-    private boolean usedByPlugin;
+    private final UUID clientId;
+    private final byte @Nullable [] hash;
     private boolean loaded;
-    private boolean removalRequested;
 
-    private ClientPack(ResourcePackInfo info) {
-      this.info = info;
-      this.serverIds.add(info.getId());
-      this.usedByPlugin = info.getOriginalOrigin() == ResourcePackInfo.Origin.PLUGIN_ON_PROXY;
-      this.sentByCurrentServer = !this.usedByPlugin;
-    }
-
-    private void removeServerId(UUID serverId) {
-      this.serverIds.remove(serverId);
-      if (serverId.equals(this.info.getId())) {
-        this.usedByPlugin = false;
-      }
+    private ClientPack(UUID clientId, byte @Nullable [] hash) {
+      this.clientId = clientId;
+      this.hash = hash;
     }
 
     private boolean canBeKept() {
-      return this.loaded && this.info.getHash() != null;
+      return this.loaded && this.hash != null;
     }
   }
 }
