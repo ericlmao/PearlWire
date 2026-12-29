@@ -69,7 +69,8 @@ import org.pearlwire.proxy.queue.store.QueueSnapshot;
 import org.pearlwire.proxy.queue.store.QueueStore;
 import org.pearlwire.proxy.queue.store.QueueStoreException;
 import org.pearlwire.proxy.queue.store.RedisQueueStore;
-import org.pearlwire.proxy.queue.store.ServerCapacity;
+import org.pearlwire.proxy.server.ServerCapacity;
+import org.pearlwire.proxy.server.ServerMonitor;
 
 /**
  * Lets players queue for servers and sends them when it is their turn.

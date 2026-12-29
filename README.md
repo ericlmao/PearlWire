@@ -86,6 +86,28 @@ which drop their packs on every switch. Plugins don't get a
 To change this, edit `resource-packs` in `pearlwire.toml` and run
 `/velocity reload`. This file has all settings that are not part of Velocity.
 
+## Load balancing
+
+PearlWire can spread players over several servers when they join the proxy. Add
+the servers to `pearlwire.toml` and run `/velocity reload`:
+
+```toml
+[load-balancing]
+servers = ["lobby-1", "lobby-2", "lobby-3"]
+strategy = "LEAST_FULL"
+```
+
+| Strategy | Where players go |
+| --- | --- |
+| `LEAST_FULL` | The server with the smallest share of its slots in use |
+| `RANDOM` | Any server, no matter how many players it has |
+
+PearlWire pings the servers about every 2 seconds and only uses online ones.
+If a player can't join the chosen server, it tries the others, then the `try`
+list in `velocity.toml`. Players who join through a forced host still go to the
+servers of that host. Plugins can choose another server in
+`PlayerChooseInitialServerEvent`.
+
 ## Server queues
 
 Players can wait for their turn to join a server with `/queue <server>`. They

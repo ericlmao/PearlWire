@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.OptionalLong;
 import java.util.UUID;
+import org.pearlwire.proxy.server.ServerCapacity;
 
 /**
  * Keeps the queues. A player is in one queue at most, and has one of these states:

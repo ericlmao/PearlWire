@@ -31,6 +31,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.pearlwire.proxy.config.QueueConfiguration;
+import org.pearlwire.proxy.server.ServerCapacity;
 import redis.clients.jedis.ConnectionPoolConfig;
 import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.HostAndPort;

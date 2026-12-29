@@ -29,6 +29,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.pearlwire.proxy.server.ServerCapacity;
 
 /**
  * What every {@link QueueStore} has to do.

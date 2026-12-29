@@ -64,7 +64,8 @@ class ConnectedPlayerResourcePackTest {
     when(server.getEventManager()).thenReturn(eventManager);
     when(server.getObfuscatedPackRegistry()).thenReturn(new ObfuscatedPackRegistry());
     when(server.getPearlWireConfiguration()).thenReturn(
-        new PearlWireConfiguration(new PearlWireConfiguration.ResourcePacks(true, true), null));
+        new PearlWireConfiguration(new PearlWireConfiguration.ResourcePacks(true, true), null,
+            null));
 
     MinecraftConnection connection = mock(MinecraftConnection.class);
     when(connection.getType()).thenReturn(ConnectionTypes.VANILLA);
