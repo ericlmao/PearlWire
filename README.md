@@ -21,7 +21,7 @@ Chances are they don't want it merged, but I still my stuff.
 
 * [Releases](https://github.com/ericlmao/PearlWire/releases) are the stable
   builds.
-* [Development builds](https://ci.moonrise.gg/job/pearlwire/job/dev%252F4.0.0/lastSuccessfulBuild/)
+* [Development builds](https://ci.moonrise.gg/job/pearlwire/lastSuccessfulBuild/)
   are built from the latest commit that passed the tests. Use them to try a
   change before the next release.
 
