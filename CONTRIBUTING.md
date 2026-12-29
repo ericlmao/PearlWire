@@ -41,7 +41,7 @@ the [README](README.md#building): `./gradlew build` runs the full build cycle,
 including Checkstyle and the tests. On Windows, remove the `./` at the
 beginning of `gradlew` commands.
 
-To try your changes, run the `-all` JAR from `proxy/build/libs` with your
+To try your changes, run `PearlWire-<version>.jar` from `proxy/build/libs` with your
 backend test servers set up to run behind it.
 
 To use your build of the Velocity API in an external plugin, run

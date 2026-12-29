@@ -27,6 +27,14 @@ tasks {
     }
 
     shadowJar {
+        // The distributed jar: PearlWire-<version>.jar, with Jenkins' build number on development builds
+        // (PearlWire-4.4.2-SNAPSHOT-b12.jar). The Jenkinsfile and release.yml pick it up by this name.
+        val buildSuffix = providers.environmentVariable("BUILD_NUMBER").orNull
+            ?.takeIf { it.isNotBlank() && project.version.toString().endsWith("-SNAPSHOT") }
+            ?.let { "-b$it" }
+            .orEmpty()
+        archiveFileName = "PearlWire-${project.version}$buildSuffix.jar"
+
         filesMatching("META-INF/org/apache/logging/log4j/core/config/plugins/**") {
             duplicatesStrategy = DuplicatesStrategy.INCLUDE
         }
