@@ -85,6 +85,8 @@ which drop their packs on every switch. Plugins don't get a
 
 To change this, edit `resource-packs` in `pearlwire.toml` and run
 `/velocity reload`. This file has all settings that are not part of Velocity.
+After an update, PearlWire adds new settings to it with their default values and
+keeps the rest of the file as it is.
 
 ## Load balancing
 
@@ -149,10 +151,8 @@ To keep the Redis credentials out of the file, set environment variables such as
 has priority over the file unless it is empty. Restart the proxy after you change
 them.
 
-If your `pearlwire.toml` has no `queue` section yet, copy it from the
-[default settings](proxy/src/main/resources/default-pearlwire.toml). Run
-`/velocity reload` after you change it. Players see new commands in their
-suggestions after they switch servers.
+Run `/velocity reload` after you change the `queue` section. Players see new
+commands in their suggestions after they switch servers.
 
 To test the queues with Redis, set `PEARLWIRE_TEST_REDIS_PORT` to the port of a
 local Redis server when you run the tests.

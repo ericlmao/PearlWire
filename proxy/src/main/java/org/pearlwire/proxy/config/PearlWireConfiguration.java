@@ -21,7 +21,9 @@ import com.electronwill.nightconfig.core.Config;
 import com.electronwill.nightconfig.core.file.CommentedFileConfig;
 import com.electronwill.nightconfig.toml.TomlFormat;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Map;
 
@@ -43,8 +45,8 @@ public record PearlWireConfiguration(ResourcePacks resourcePacks,
 
   /**
    * Reads the configuration. Creates the file with the default settings if it doesn't exist.
-   * Settings that are missing from the file have their default value. Environment variables can
-   * replace the settings for Redis.
+   * Settings that are missing from the file have their default value and are added to it.
+   * Environment variables can replace the settings for Redis.
    *
    * @param path the path of the file
    * @return the configuration
@@ -62,17 +64,25 @@ public record PearlWireConfiguration(ResourcePacks resourcePacks,
       throw new IOException(DEFAULT_CONFIG + " is missing from the jar");
     }
 
+    String defaultText;
+    try (InputStream stream = defaults.openStream()) {
+      defaultText = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+    }
+
+    PearlWireConfiguration configuration;
     try (CommentedFileConfig config = CommentedFileConfig.builder(path)
         .defaultData(defaults)
         .preserveInsertionOrder()
         .sync()
         .build()) {
       config.load();
-      return new PearlWireConfiguration(ResourcePacks.read(config),
+      configuration = new PearlWireConfiguration(ResourcePacks.read(config),
           LoadBalancingConfiguration.read(config),
-          QueueConfiguration.read(config, TomlFormat.instance().createParser().parse(defaults),
+          QueueConfiguration.read(config, TomlFormat.instance().createParser().parse(defaultText),
               environment));
     }
+    ConfigurationUpdater.update(path, defaultText);
+    return configuration;
   }
 
   /**

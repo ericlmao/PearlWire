@@ -8,6 +8,8 @@ upstream code.
 - Put every new config option in `pearlwire.toml`, the file for
   PearlWire-specific settings. Create the file and its loader with the first
   option that needs them.
+- Add the option to `default-pearlwire.toml` on a single line, with its comment
+  right above it. The proxy then adds it to existing files.
 - Do not add new options to `velocity.toml`, `default-velocity.toml` or
   `VelocityConfiguration`. Existing Velocity options stay where they are.
 
