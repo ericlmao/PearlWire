@@ -19,6 +19,7 @@ package org.pearlwire.proxy.config;
 
 import com.electronwill.nightconfig.core.Config;
 import com.electronwill.nightconfig.core.file.CommentedFileConfig;
+import com.electronwill.nightconfig.toml.TomlFormat;
 import java.io.IOException;
 import java.net.URL;
 import java.nio.file.Path;
@@ -28,8 +29,9 @@ import java.nio.file.Path;
  * {@code velocity.toml}.
  *
  * @param resourcePacks the {@code resource-packs} section
+ * @param queue the {@code queue} section
  */
-public record PearlWireConfiguration(ResourcePacks resourcePacks) {
+public record PearlWireConfiguration(ResourcePacks resourcePacks, QueueConfiguration queue) {
 
   /** Where the proxy reads its configuration from. */
   public static final Path PATH = Path.of("pearlwire.toml");
@@ -43,6 +45,7 @@ public record PearlWireConfiguration(ResourcePacks resourcePacks) {
    * @param path the path of the file
    * @return the configuration
    * @throws IOException if the default settings are not in the jar
+   * @throws IllegalArgumentException if a setting has an invalid value
    */
   public static PearlWireConfiguration read(Path path) throws IOException {
     URL defaults = PearlWireConfiguration.class.getClassLoader().getResource(DEFAULT_CONFIG);
@@ -56,7 +59,8 @@ public record PearlWireConfiguration(ResourcePacks resourcePacks) {
         .sync()
         .build()) {
       config.load();
-      return new PearlWireConfiguration(ResourcePacks.read(config));
+      return new PearlWireConfiguration(ResourcePacks.read(config),
+          QueueConfiguration.read(config, TomlFormat.instance().createParser().parse(defaults)));
     }
   }
 

@@ -13,3 +13,116 @@ block-duplicates = true
 # recognize the pack? This works once a player has joined the server through the proxy, and has no
 # effect if block-duplicates is false.
 match-obfuscated = true
+
+[queue]
+# Should players be able to queue for servers? They wait in the queue with "/queue <server>" until it
+# is their turn, and also while the server is full, offline or restarting. "/leavequeue" leaves the
+# queue.
+#
+# The queue has its own permission, pearlwire.command.queue. Everyone has it unless you deny it.
+# "/server" connects players right away, so deny velocity.command.server to players who should use
+# the queue.
+enabled = true
+
+# Should players need a permission for each queue? If this is true, they can only join the queues they
+# have pearlwire.queue.join.<queue> for. If it is false, they can join all queues except those the
+# permission is denied for.
+require-permission = false
+
+# How many seconds to wait after a queue has sent a player before it sends the next one. This applies
+# to all proxies together if they share their queues through Redis. 0 sends everyone right away.
+send-interval = 1.0
+
+# How often the proxy tries to connect a player before it removes them from the queue, and how many
+# seconds it waits in between. Other players are sent in the meantime. 0 attempts means no limit.
+max-attempts = 10
+retry-delay = 5.0
+
+# How many seconds players keep their place after they disconnect. With Redis, they can return on
+# another proxy. 0 removes them right away.
+reconnect-grace = 60
+
+# Players with pearlwire.queue.priority.<number> or pearlwire.queue.priority.<queue>.<number> are
+# ahead of players with a lower number. This is the highest number the proxy checks, up to 1000. A
+# player who has all permissions gets this priority. 0 turns priorities off.
+# Players with pearlwire.queue.full or pearlwire.queue.full.<queue> are also sent to full servers. The
+# server has to let them in.
+max-priority = 100
+
+# A player leaves the queue if the server kicks them with a reason that contains one of these texts.
+removal-reasons = ["banned", "blacklisted"]
+
+# Should players join the queue of their server when it kicks them, and they end up on another one?
+# This only happens if the reason contains one of the texts below or the connection was lost. An empty
+# list means any reason.
+requeue-on-kick = false
+requeue-reasons = ["restart", "closed", "server_shutdown"]
+
+# Should players see their place in the action bar? They also get it as a chat message every
+# message-interval seconds. 0 turns the chat messages off.
+action-bar = true
+message-interval = 10
+
+# Commands that join a queue without /queue. For example, this lets players use /kitpvp and /kpvp to
+# join the queue of the server kitpvp:
+#   kitpvp = "kitpvp"
+#   kpvp = "kitpvp"
+[queue.commands]
+
+# Queues for several servers. Players are sent to the server with the fewest players. For example:
+#   lobby = ["lobby-1", "lobby-2"]
+[queue.groups]
+
+# Servers where players wait. A player who joins the server on the left joins the queue on the right.
+# For example:
+#   limbo = "lobby"
+[queue.waiting-servers]
+
+# The most players the queue fills a server with, if that is less than the limit of the server. For
+# example:
+#   kitpvp = 80
+[queue.max-players]
+
+# The names players see instead of the name of the queue or server. For example:
+#   kitpvp = "<gold>KitPvP"
+[queue.display-names]
+
+# Shares the queues between all proxies that use the same Redis server and network name. Use the same
+# [queue] settings on all of them. Redis 6 or newer is required.
+# While Redis is not available, nobody can join a queue or is sent. /server still works.
+[queue.redis]
+enabled = false
+host = "127.0.0.1"
+port = 6379
+username = ""
+password = ""
+database = 0
+tls = false
+network = "default"
+
+# The messages use the MiniMessage format: https://docs.papermc.io/adventure/minimessage/format/
+# An empty message is not sent. All messages can use <queue>, and most of them <position>, <size>,
+# <eta> and <status>.
+[queue.messages]
+joined = "<green>You joined the queue for <white><queue></white>. You are <white>#<position></white> of <size>. <gray><click:run_command:'/leavequeue'><u>Leave</u></click>"
+resumed = "<green>You are back in the queue for <white><queue></white>. You are <white>#<position></white> of <size>."
+position = "<gray>You are <white>#<position></white> of <size> in the queue for <white><queue></white>. <status>"
+action-bar = "<gray>Queue for <white><queue></white>: <white>#<position></white> of <size> <dark_gray>|</dark_gray> <status>"
+sending = "<green>Sending you to <white><server></white>..."
+left = "<yellow>You left the queue for <white><queue></white>."
+removed = "<yellow>You were removed from the queue for <white><queue></white>."
+failed = "<red>Unable to connect to <white><server></white>: <reason>"
+gave-up = "<red>You were removed from the queue for <white><queue></white> because the server could not be joined."
+rejected = "<red>You were removed from the queue for <white><queue></white>: <reason>"
+already-queued = "<yellow>You are already in the queue for <white><queue></white>. You are <white>#<position></white> of <size>."
+already-connected = "<red>You are already connected to <white><queue></white>."
+not-queued = "<red>You are not in a queue."
+unknown-queue = "<red>There is no queue called <white><queue></white>."
+no-permission = "<red>You are not allowed to join the queue for <white><queue></white>."
+unavailable = "<red>The queue is not available right now. Try again later."
+# What <status> shows
+status-waiting = "<gray>About <eta> left"
+status-paused = "<yellow>Paused"
+status-full = "<yellow>The server is full"
+status-offline = "<red>The server is offline"
+status-unavailable = "<red>The queue is not available"

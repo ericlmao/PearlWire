@@ -1,0 +1,355 @@
+-- The operations of RedisQueueStore. Redis runs a script without interruption, so no other proxy can
+-- change the queues in between. LocalQueueStore does the same for a single proxy, keep both in sync.
+--
+-- KEYS[1]: the prefix of all keys
+-- ARGV[1]: the operation
+-- ARGV[2]: the ID of the proxy
+-- ARGV[3...]: the arguments of the operation
+--
+-- All times are in milliseconds and come from the clock of Redis, not from the proxies.
+
+local PRIORITY_LIMIT = 1000
+-- Sequences stay below this, so that a score is a whole number that a double can represent
+local SEQUENCE_LIMIT = 4398046511104
+local PROXY_TIMEOUT = 10000
+-- How many players at the front of a queue to check
+local SCAN_LIMIT = 100
+-- Pass over a player whose proxy doesn't send them after this time, and check them again later
+local CLAIM_TIMEOUT = 3000
+local CLAIM_RETRY = 10000
+-- The counts of players on a server are never older than this
+local MAX_COUNT_AGE = 60000
+
+local prefix = KEYS[1]
+local proxy = ARGV[2]
+
+local ENTRIES = prefix .. 'entries' -- hash: player -> entry as JSON
+local AWAY = prefix .. 'away' -- sorted set: player -> when they lose their place
+local SENDING = prefix .. 'sending' -- sorted set: player -> when they wait again
+local PROXIES = prefix .. 'proxies' -- sorted set: proxy -> last sync
+local PAUSED = prefix .. 'paused' -- set: queue
+local LAST_SENT = prefix .. 'last-sent' -- hash: queue -> time
+local SEQUENCE = prefix .. 'sequence'
+local EPOCH = prefix .. 'epoch'
+
+-- sorted set: player -> score
+local function waiting_key(queue)
+  return prefix .. 'waiting:' .. queue
+end
+
+-- sorted set: player who is being sent -> when the slot is free again
+local function slots_key(server)
+  return prefix .. 'slots:' .. server
+end
+
+-- sorted set: player -> when they reached the server
+local function arrivals_key(server)
+  return prefix .. 'arrivals:' .. server
+end
+
+-- set: player
+local function players_key(owner)
+  return prefix .. 'players:' .. owner
+end
+
+local time = redis.call('TIME')
+local now = tonumber(time[1]) * 1000 + math.floor(tonumber(time[2]) / 1000)
+
+local function load(id)
+  local json = redis.call('HGET', ENTRIES, id)
+  return json and cjson.decode(json) or nil
+end
+
+local function save(id, entry)
+  redis.call('HSET', ENTRIES, id, cjson.encode(entry))
+end
+
+-- Removes everything that depends on the state of an entry
+local function detach(id, entry)
+  redis.call('ZREM', waiting_key(entry.queue), id)
+  redis.call('ZREM', AWAY, id)
+  redis.call('ZREM', SENDING, id)
+  if entry.server then
+    redis.call('ZREM', slots_key(entry.server), id)
+    entry.server = nil
+  end
+  if entry.proxy then
+    redis.call('SREM', players_key(entry.proxy), id)
+    entry.proxy = nil
+  end
+end
+
+local function delete(id, entry)
+  detach(id, entry)
+  redis.call('HDEL', ENTRIES, id)
+end
+
+local function set_waiting(id, entry, owner)
+  detach(id, entry)
+  entry.state = 'waiting'
+  entry.proxy = owner
+  redis.call('SADD', players_key(owner), id)
+  local score = (PRIORITY_LIMIT - entry.priority) * SEQUENCE_LIMIT + entry.sequence
+  redis.call('ZADD', waiting_key(entry.queue), string.format('%.0f', score), id)
+  save(id, entry)
+end
+
+local function set_away(id, entry, grace)
+  if grace <= 0 then
+    delete(id, entry)
+    return
+  end
+  detach(id, entry)
+  entry.state = 'away'
+  entry.retry_at = nil
+  redis.call('ZADD', AWAY, now + grace, id)
+  save(id, entry)
+end
+
+local function release_players(owner, grace)
+  for _, id in ipairs(redis.call('SMEMBERS', players_key(owner))) do
+    local entry = load(id)
+    if entry and entry.proxy == owner then
+      set_away(id, entry, grace)
+    end
+  end
+  redis.call('DEL', players_key(owner))
+  redis.call('ZREM', PROXIES, owner)
+end
+
+local function position_of(id, entry)
+  local rank = redis.call('ZRANK', waiting_key(entry.queue), id)
+  return rank and rank + 1 or 0
+end
+
+local function describe(id, entry)
+  return {
+    id, entry.session, entry.queue, entry.state, position_of(id, entry),
+    redis.call('ZCARD', waiting_key(entry.queue)), entry.sequence
+  }
+end
+
+local operations = {}
+
+function operations.join(id, name, session, queue, priority, ignores_full, sequence)
+  local entry = load(id)
+  if entry and entry.queue ~= queue then
+    delete(id, entry)
+    entry = nil
+  end
+  if not entry then
+    entry = { queue = queue, attempts = 0 }
+    if sequence ~= '' then
+      entry.sequence = tonumber(sequence)
+      if entry.sequence > tonumber(redis.call('GET', SEQUENCE) or '0') then
+        redis.call('SET', SEQUENCE, sequence)
+      end
+    else
+      entry.sequence = redis.call('INCR', SEQUENCE)
+    end
+  end
+  entry.name = name
+  entry.session = session
+  entry.priority = tonumber(priority)
+  entry.ignores_full = ignores_full == 'true'
+  set_waiting(id, entry, proxy)
+  return describe(id, entry)
+end
+
+function operations.resume(id, session, takeover)
+  local entry = load(id)
+  if not entry or (takeover ~= 'true' and entry.session ~= session) then
+    return false
+  end
+  entry.session = session
+  entry.retry_at = nil
+  set_waiting(id, entry, proxy)
+  return entry.queue
+end
+
+function operations.leave(id, session)
+  local entry = load(id)
+  if entry and entry.session == session then
+    delete(id, entry)
+  end
+  return false
+end
+
+function operations.disconnect(id, session, grace)
+  local entry = load(id)
+  if entry and entry.session == session then
+    set_away(id, entry, tonumber(grace))
+  end
+  return false
+end
+
+function operations.arrive(id, session)
+  local entry = load(id)
+  if entry and entry.session == session then
+    local server = entry.server
+    delete(id, entry)
+    if server then
+      redis.call('ZADD', arrivals_key(server), now, id)
+    end
+  end
+  return false
+end
+
+function operations.fail(id, session, delay, counts)
+  local entry = load(id)
+  if not entry or entry.session ~= session or entry.state == 'away' then
+    return -1
+  end
+  if counts == 'true' then
+    entry.attempts = entry.attempts + 1
+  end
+  entry.retry_at = now + tonumber(delay)
+  set_waiting(id, entry, proxy)
+  return entry.attempts
+end
+
+-- Picks the server with the fewest players, and the one with the fewest that has a free slot
+local function pick_servers(servers)
+  local emptiest, emptiest_load, free, free_load
+  for i = 1, #servers, 4 do
+    local server = servers[i]
+    local counted_at = now - tonumber(servers[i + 3])
+    redis.call('ZREMRANGEBYSCORE', slots_key(server), '-inf', now)
+    redis.call('ZREMRANGEBYSCORE', arrivals_key(server), '-inf', now - MAX_COUNT_AGE)
+    local players = tonumber(servers[i + 1]) + redis.call('ZCARD', slots_key(server))
+        + redis.call('ZCOUNT', arrivals_key(server), string.format('%.0f', counted_at), '+inf')
+    if not emptiest or players < emptiest_load then
+      emptiest, emptiest_load = server, players
+    end
+    if players < tonumber(servers[i + 2]) and (not free or players < free_load) then
+      free, free_load = server, players
+    end
+  end
+  return emptiest, free
+end
+
+-- Checks if the proxy of the first player has had enough time to send them
+local function is_unclaimed(id, entry)
+  if not entry.blocked_since or now - entry.blocked_at > 1000 then
+    entry.blocked_since = now
+  end
+  entry.blocked_at = now
+  local unclaimed = now - entry.blocked_since > CLAIM_TIMEOUT
+  if unclaimed then
+    entry.retry_at = now + CLAIM_RETRY
+    entry.blocked_since = nil
+    entry.blocked_at = nil
+  end
+  save(id, entry)
+  return unclaimed
+end
+
+function operations.dispatch(queue, interval, timeout, ...)
+  if redis.call('SISMEMBER', PAUSED, queue) == 1 then
+    return false
+  end
+  local last_sent = tonumber(redis.call('HGET', LAST_SENT, queue) or '0')
+  -- The clock may have been set back
+  if last_sent <= now and now - last_sent < tonumber(interval) then
+    return false
+  end
+
+  local emptiest, free = pick_servers({...})
+  for _, id in ipairs(redis.call('ZRANGE', waiting_key(queue), 0, SCAN_LIMIT - 1)) do
+    local entry = load(id)
+    local server = free or (entry and entry.ignores_full and emptiest)
+    if not entry then
+      redis.call('ZREM', waiting_key(queue), id)
+    elseif server and (entry.retry_at or 0) <= now then
+      if entry.proxy == proxy then
+        local expiry = now + tonumber(timeout)
+        redis.call('ZREM', waiting_key(queue), id)
+        redis.call('ZADD', SENDING, expiry, id)
+        redis.call('ZADD', slots_key(server), expiry, id)
+        redis.call('HSET', LAST_SENT, queue, now)
+        entry.state = 'sending'
+        entry.server = server
+        entry.blocked_since = nil
+        entry.blocked_at = nil
+        save(id, entry)
+        return { id, server }
+      elseif not is_unclaimed(id, entry) then
+        return false
+      end
+    end
+  end
+  return false
+end
+
+function operations.sync(grace, epoch)
+  redis.call('ZADD', PROXIES, now, proxy)
+  -- After an outage of Redis all proxies seem to have stopped. Give them time to return.
+  local stopped_grace = math.max(tonumber(grace), 3 * PROXY_TIMEOUT)
+  for _, stopped in ipairs(
+      redis.call('ZRANGEBYSCORE', PROXIES, '-inf', now - PROXY_TIMEOUT)) do
+    release_players(stopped, stopped_grace)
+  end
+  for _, id in ipairs(redis.call('ZRANGEBYSCORE', SENDING, '-inf', now)) do
+    local entry = load(id)
+    if entry and entry.proxy then
+      set_waiting(id, entry, entry.proxy)
+    else
+      redis.call('ZREM', SENDING, id)
+    end
+  end
+  for _, id in ipairs(redis.call('ZRANGEBYSCORE', AWAY, '-inf', now)) do
+    local entry = load(id)
+    if entry then
+      delete(id, entry)
+    else
+      redis.call('ZREM', AWAY, id)
+    end
+  end
+
+  redis.call('SETNX', EPOCH, epoch)
+  local entries = {}
+  for _, id in ipairs(redis.call('SMEMBERS', players_key(proxy))) do
+    local entry = load(id)
+    if entry and entry.proxy == proxy then
+      entries[#entries + 1] = describe(id, entry)
+    else
+      redis.call('SREM', players_key(proxy), id)
+    end
+  end
+  return { redis.call('GET', EPOCH), redis.call('SMEMBERS', PAUSED), entries }
+end
+
+function operations.pause(queue, paused)
+  redis.call(paused == 'true' and 'SADD' or 'SREM', PAUSED, queue)
+  return false
+end
+
+function operations.list(queue, limit)
+  local names = {}
+  if tonumber(limit) > 0 then
+    for _, id in ipairs(redis.call('ZRANGE', waiting_key(queue), 0, tonumber(limit) - 1)) do
+      local entry = load(id)
+      names[#names + 1] = entry and entry.name or nil
+    end
+  end
+  return { redis.call('ZCARD', waiting_key(queue)), names }
+end
+
+function operations.kick(name)
+  local entries = redis.call('HGETALL', ENTRIES)
+  for i = 1, #entries, 2 do
+    local entry = cjson.decode(entries[i + 1])
+    if string.lower(entry.name) == string.lower(name) then
+      delete(entries[i], entry)
+      return entry.queue
+    end
+  end
+  return false
+end
+
+function operations.shutdown(grace)
+  release_players(proxy, tonumber(grace))
+  return false
+end
+
+return operations[ARGV[1]](unpack(ARGV, 3))

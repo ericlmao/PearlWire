@@ -42,23 +42,29 @@ tasks {
         transform(Log4j2PluginsCacheFileTransformer::class.java)
 
         // Keep the notices of all bundled Apache libraries, not only the first one
-        filesMatching("META-INF/NOTICE") {
-            duplicatesStrategy = DuplicatesStrategy.INCLUDE
+        listOf("META-INF/NOTICE", "META-INF/NOTICE.txt").forEach {
+            filesMatching(it) {
+                duplicatesStrategy = DuplicatesStrategy.INCLUDE
+            }
+            append(it)
         }
-        append("META-INF/NOTICE")
 
         // Exclude Checker Framework annotations
         exclude("org/checkerframework/checker/**")
 
         relocate("org.bstats", "com.velocitypowered.proxy.bstats")
 
-        // Internals of the Maven Resolver. Plugins look up classes in the proxy first, so without this
-        // plugins that bundle these libraries would get the versions of the proxy instead of their own.
+        // Plugins look up classes in the proxy first, so without this plugins that bundle these
+        // libraries would get the versions of the proxy instead of their own.
         listOf(
+            // Internals of the Maven Resolver
             "org.apache.commons.codec",
             "org.apache.commons.logging",
             "org.apache.http",
             "org.codehaus.plexus",
+            // The Redis client of the server queues
+            "org.apache.commons.pool2",
+            "redis.clients",
         ).forEach { relocate(it, "org.pearlwire.libs.$it") }
 
         // Include Configurate 3
@@ -120,6 +126,10 @@ dependencies {
     implementation(variantOf(libs.netty.transport.native.kqueue) { classifier("osx-x86_64") })
     implementation(variantOf(libs.netty.transport.native.kqueue) { classifier("osx-aarch_64") })
 
+    implementation(libs.jedis) {
+        // Only for the JSON commands, which the proxy doesn't use
+        exclude("org.json", "json")
+    }
     implementation(libs.jopt)
     implementation(platform(libs.pearl.bom))
     implementation(libs.pearl.console.log4j)
