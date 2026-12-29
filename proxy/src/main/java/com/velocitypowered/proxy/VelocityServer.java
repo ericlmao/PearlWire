@@ -116,6 +116,9 @@ import org.checkerframework.checker.nullness.qual.EnsuresNonNull;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
+import org.pearlwire.proxy.config.PearlWireConfiguration;
+import org.pearlwire.proxy.connection.player.resourcepack.ObfuscatedPackRegistry;
+import org.pearlwire.proxy.connection.player.resourcepack.PackHashMessageHandler;
 
 /**
  * Implementation of {@link ProxyServer}.
@@ -159,6 +162,9 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
   private final ConnectionManager cm;
   private final ProxyOptions options;
   private @MonotonicNonNull VelocityConfiguration configuration;
+  private @MonotonicNonNull PearlWireConfiguration pearlWireConfiguration;
+  private final ObfuscatedPackRegistry obfuscatedPackRegistry = new ObfuscatedPackRegistry();
+  private final PackHashMessageHandler packHashMessageHandler = new PackHashMessageHandler(this);
   private @MonotonicNonNull KeyPair serverKeyPair;
   private final ServerMap servers;
   private final VelocityCommandManager commandManager;
@@ -198,6 +204,18 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
   @Override
   public VelocityConfiguration getConfiguration() {
     return this.configuration;
+  }
+
+  public PearlWireConfiguration getPearlWireConfiguration() {
+    return this.pearlWireConfiguration;
+  }
+
+  public ObfuscatedPackRegistry getObfuscatedPackRegistry() {
+    return this.obfuscatedPackRegistry;
+  }
+
+  public PackHashMessageHandler getPackHashMessageHandler() {
+    return this.packHashMessageHandler;
   }
 
   @Override
@@ -428,6 +446,15 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
       ConsoleShutdown.shutdown();
       System.exit(1);
     }
+
+    try {
+      pearlWireConfiguration = PearlWireConfiguration.read(PearlWireConfiguration.PATH);
+      packHashMessageHandler.registerChannel();
+    } catch (Exception e) {
+      logger.error("Unable to read/load/save your pearlwire.toml. The server will shut down.", e);
+      ConsoleShutdown.shutdown();
+      System.exit(1);
+    }
   }
 
   private void loadPlugins() {
@@ -492,6 +519,8 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
   public boolean reloadConfiguration() throws IOException {
     Path configPath = Path.of("velocity.toml");
     VelocityConfiguration newConfiguration = VelocityConfiguration.read(configPath);
+    final PearlWireConfiguration newPearlWireConfiguration =
+        PearlWireConfiguration.read(PearlWireConfiguration.PATH);
 
     if (!newConfiguration.validate()) {
       return false;
@@ -590,6 +619,8 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     commandManager.setAnnounceProxyCommands(newConfiguration.isAnnounceProxyCommands());
     ipAttemptLimiter = Ratelimiters.createWithMilliseconds(newConfiguration.getLoginRatelimit());
     this.configuration = newConfiguration;
+    this.pearlWireConfiguration = newPearlWireConfiguration;
+    packHashMessageHandler.registerChannel();
     eventManager.fireAndForget(new ProxyReloadEvent());
     return true;
   }

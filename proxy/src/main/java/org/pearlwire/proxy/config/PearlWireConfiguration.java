@@ -1,0 +1,88 @@
+/*
+ * Copyright (C) 2026 Velocity Contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.pearlwire.proxy.config;
+
+import com.electronwill.nightconfig.core.Config;
+import com.electronwill.nightconfig.core.file.CommentedFileConfig;
+import java.io.IOException;
+import java.net.URL;
+import java.nio.file.Path;
+
+/**
+ * The settings of {@code pearlwire.toml}. They are separate from Velocity's own settings in
+ * {@code velocity.toml}.
+ *
+ * @param resourcePacks the {@code resource-packs} section
+ */
+public record PearlWireConfiguration(ResourcePacks resourcePacks) {
+
+  /** Where the proxy reads its configuration from. */
+  public static final Path PATH = Path.of("pearlwire.toml");
+
+  private static final String DEFAULT_CONFIG = "default-pearlwire.toml";
+
+  /**
+   * Reads the configuration. Creates the file with the default settings if it doesn't exist.
+   * Settings that are missing from the file have their default value.
+   *
+   * @param path the path of the file
+   * @return the configuration
+   * @throws IOException if the default settings are not in the jar
+   */
+  public static PearlWireConfiguration read(Path path) throws IOException {
+    URL defaults = PearlWireConfiguration.class.getClassLoader().getResource(DEFAULT_CONFIG);
+    if (defaults == null) {
+      throw new IOException(DEFAULT_CONFIG + " is missing from the jar");
+    }
+
+    try (CommentedFileConfig config = CommentedFileConfig.builder(path)
+        .defaultData(defaults)
+        .preserveInsertionOrder()
+        .sync()
+        .build()) {
+      config.load();
+      return new PearlWireConfiguration(ResourcePacks.read(config));
+    }
+  }
+
+  /**
+   * The {@code resource-packs} section.
+   *
+   * @param blockDuplicates whether players keep a resource pack when they switch to a server that
+   *                        sends the same one
+   * @param matchObfuscated whether packs with different hashes are the same if only their
+   *                        obfuscation differs
+   */
+  public record ResourcePacks(boolean blockDuplicates, boolean matchObfuscated) {
+
+    private static ResourcePacks read(Config config) {
+      return new ResourcePacks(
+          config.getOrElse("resource-packs.block-duplicates", true),
+          config.getOrElse("resource-packs.match-obfuscated", true));
+    }
+
+    /**
+     * Checks if the proxy uses the hashes that servers announce for their obfuscated packs.
+     *
+     * @return {@code true} if both settings are on
+     */
+    public boolean usesObfuscatedHashes() {
+      return this.blockDuplicates && this.matchObfuscated;
+    }
+  }
+}

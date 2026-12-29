@@ -80,11 +80,13 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
     this.outstandingResourcePacks.clear();
     this.pendingResourcePacks.clear();
     this.appliedResourcePacks.clear();
+    this.deduplicator.onClear();
   }
 
   @Override
   public boolean remove(final @NotNull UUID uuid) {
     outstandingResourcePacks.removeAll(uuid);
+    deduplicator.onRemove(uuid);
     return appliedResourcePacks.remove(uuid) != null | pendingResourcePacks.remove(uuid) != null;
   }
 
@@ -125,6 +127,7 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
     final boolean peek = bundle.status().isIntermediate();
     final ResourcePackInfo queued = outstandingResourcePacks.isEmpty() ? null :
         peek ? outstandingResourcePacks.getFirst() : outstandingResourcePacks.removeFirst();
+    deduplicator.onResponse(uuid, bundle.status());
 
     server.getEventManager()
             .fire(new PlayerResourcePackStatusEvent(this.player, uuid, bundle.status(), queued))
@@ -186,7 +189,8 @@ public final class ModernResourcePackHandler extends ResourcePackHandler {
       return false;
     }
     for (final Map.Entry<UUID, ResourcePackInfo> appliedPack : appliedResourcePacks.entrySet()) {
-      if (Arrays.equals(appliedPack.getValue().getHash(), hash)) {
+      if (Arrays.equals(appliedPack.getValue().getHash(), hash)
+          && !deduplicator.isRemovalRequested(appliedPack.getKey())) {
         return true;
       }
     }

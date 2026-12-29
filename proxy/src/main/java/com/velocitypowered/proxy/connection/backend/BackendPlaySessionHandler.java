@@ -130,6 +130,8 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
       ));
     }
 
+    serverConn.getPlayer().resourcePackHandler().getDeduplicator().onServerJoin();
+    server.getPackHashMessageHandler().onServerJoin(serverConn);
   }
 
   @Override
@@ -228,7 +230,8 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
               .setOriginalOrigin(ResourcePackInfo.Origin.DOWNSTREAM_SERVER);
           modifiedPack = true;
         }
-        if (serverConn.getPlayer().resourcePackHandler().hasPackAppliedByHash(toSend.getHash())) {
+        if (serverConn.getPlayer().resourcePackHandler().getDeduplicator()
+            .isDuplicate(toSend, packet.getId(), serverConn)) {
           // Do not apply a resource pack that has already been applied
           if (serverConn.getConnection() != null) {
             serverConn.getConnection().write(new ResourcePackResponsePacket(
@@ -282,6 +285,9 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
       if (serverResourcePackRemoveEvent.getResult().isAllowed()) {
         final ConnectedPlayer player = serverConn.getPlayer();
         final ResourcePackHandler handler = player.resourcePackHandler();
+        if (handler.getDeduplicator().handleRemoval(packet.getId(), serverConn)) {
+          return;
+        }
         if (packet.getId() != null) {
           handler.remove(packet.getId());
         } else {
@@ -298,7 +304,8 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(PluginMessagePacket packet) {
-    if (bungeecordMessageResponder.process(packet)) {
+    if (bungeecordMessageResponder.process(packet)
+        || server.getPackHashMessageHandler().process(packet, serverConn)) {
       return true;
     }
 

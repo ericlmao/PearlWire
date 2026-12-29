@@ -1,0 +1,417 @@
+/*
+ * Copyright (C) 2026 Velocity Contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package org.pearlwire.proxy.connection.player.resourcepack;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent.Status;
+import com.velocitypowered.api.network.ProtocolVersion;
+import com.velocitypowered.api.proxy.player.ResourcePackInfo;
+import com.velocitypowered.proxy.VelocityServer;
+import com.velocitypowered.proxy.connection.MinecraftConnection;
+import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
+import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
+import com.velocitypowered.proxy.connection.player.resourcepack.ResourcePackResponseBundle;
+import com.velocitypowered.proxy.connection.player.resourcepack.VelocityResourcePackInfo;
+import com.velocitypowered.proxy.connection.player.resourcepack.handler.ResourcePackHandler;
+import com.velocitypowered.proxy.event.MockEventManager;
+import com.velocitypowered.proxy.protocol.StateRegistry;
+import com.velocitypowered.proxy.protocol.packet.RemoveResourcePackPacket;
+import com.velocitypowered.proxy.protocol.packet.ResourcePackRequestPacket;
+import io.netty.buffer.ByteBufUtil;
+import io.netty.channel.embedded.EmbeddedChannel;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.pearlwire.proxy.config.PearlWireConfiguration;
+
+class ResourcePackDeduplicatorTest {
+
+  private static final String BASE = "a".repeat(40);
+  private static final String BASE_OBFUSCATED_AGAIN = "b".repeat(40);
+  private static final String BASE_ORIGINAL = "c".repeat(40);
+  private static final String OVERLAY = "d".repeat(40);
+  private static final String OTHER = "e".repeat(40);
+
+  private final ObfuscatedPackRegistry registry = new ObfuscatedPackRegistry();
+  private final VelocityServerConnection lobby = mock(VelocityServerConnection.class);
+  private final VelocityServerConnection survival = mock(VelocityServerConnection.class);
+  private final List<String> sentToClient = new ArrayList<>();
+  private final EmbeddedChannel channel = new EmbeddedChannel();
+  private MockEventManager eventManager;
+  private VelocityServer server;
+  private ConnectedPlayer player;
+  private MinecraftConnection connection;
+  private ResourcePackHandler handler;
+  private ResourcePackDeduplicator deduplicator;
+
+  @BeforeEach
+  void setUp() {
+    eventManager = new MockEventManager();
+    server = mock(VelocityServer.class);
+    when(server.getEventManager()).thenReturn(eventManager);
+    when(server.getObfuscatedPackRegistry()).thenReturn(registry);
+    configure(true, true);
+
+    connection = mock(MinecraftConnection.class);
+    when(connection.eventLoop()).thenReturn(channel.eventLoop());
+    when(connection.getState()).thenReturn(StateRegistry.PLAY);
+    doAnswer(invocation -> {
+      Object packet = invocation.getArgument(0);
+      if (packet instanceof ResourcePackRequestPacket request) {
+        sentToClient.add("send " + request.getId());
+      } else if (packet instanceof RemoveResourcePackPacket remove) {
+        sentToClient.add("remove " + remove.getId());
+      }
+      return null;
+    }).when(connection).write(any());
+
+    player = mock(ConnectedPlayer.class);
+    when(player.getConnection()).thenReturn(connection);
+    createHandler(ProtocolVersion.MINECRAFT_1_20_3);
+  }
+
+  @AfterEach
+  void tearDown() {
+    channel.finishAndReleaseAll();
+  }
+
+  @Test
+  void keepsPackThatNextServerRemovesAndSendsAgain() {
+    load(lobby, pack("base", BASE));
+
+    removeAll(survival);
+    assertFalse(send(survival, pack("base", BASE)));
+
+    waitForRemovalDelay();
+    assertSentToClient();
+    assertEquals(1, handler.getAppliedResourcePacks().size());
+  }
+
+  @Test
+  void keepsPackWithDifferentObfuscation() {
+    registry.register(BASE, BASE_ORIGINAL);
+    registry.register(BASE_OBFUSCATED_AGAIN, BASE_ORIGINAL);
+    load(lobby, pack("lobby", BASE));
+
+    removeAll(survival);
+    assertFalse(send(survival, pack("survival", BASE_OBFUSCATED_AGAIN)));
+
+    waitForRemovalDelay();
+    assertSentToClient();
+  }
+
+  @Test
+  void removesPackByIdOfServerThatSentItAgain() {
+    load(lobby, pack("lobby", BASE));
+    send(survival, pack("survival", BASE));
+
+    // The lobby's ID means nothing to the server the player is on now
+    assertTrue(deduplicator.handleRemoval(id("lobby"), survival));
+    waitForRemovalDelay();
+    assertSentToClient();
+
+    assertTrue(deduplicator.handleRemoval(id("survival"), survival));
+    waitForRemovalDelay();
+    assertSentToClient("remove " + id("lobby"));
+    assertTrue(handler.getAppliedResourcePacks().isEmpty());
+  }
+
+  @Test
+  void keepsPackUntilServerRemovedAllOfItsIds() {
+    load(lobby, pack("lobby", BASE));
+    send(survival, pack("first", BASE));
+    send(survival, pack("second", BASE));
+
+    deduplicator.handleRemoval(id("first"), survival);
+    waitForRemovalDelay();
+    assertSentToClient();
+
+    deduplicator.handleRemoval(id("second"), survival);
+    waitForRemovalDelay();
+    assertSentToClient("remove " + id("lobby"));
+  }
+
+  @Test
+  void replacesPackWhoseIdServerUsesForNewContent() {
+    load(lobby, pack("lobby", BASE));
+    send(survival, pack("survival", BASE));
+
+    assertTrue(send(survival, pack("survival", OTHER)));
+    assertSentToClient("remove " + id("lobby"), "send " + id("survival"));
+  }
+
+  @Test
+  void removesOldPackBeforeItSendsDifferentOne() {
+    load(lobby, pack("base", BASE));
+
+    removeAll(survival);
+    assertSentToClient();
+    assertTrue(send(survival, pack("other", OTHER)));
+
+    assertSentToClient("remove " + id("base"), "send " + id("other"));
+    waitForRemovalDelay();
+    assertSentToClient("remove " + id("base"), "send " + id("other"));
+  }
+
+  @Test
+  void clientReplacesPackWithSameId() {
+    load(lobby, pack("pack", BASE));
+
+    removeAll(survival);
+    assertTrue(send(survival, pack("pack", OTHER)));
+
+    waitForRemovalDelay();
+    assertSentToClient("send " + id("pack"));
+  }
+
+  @Test
+  void removesPackThatIsNotSentAgain() {
+    load(lobby, pack("base", BASE));
+
+    removeAll(lobby);
+    assertSentToClient();
+
+    waitForRemovalDelay();
+    assertSentToClient("remove " + id("base"));
+    assertTrue(handler.getAppliedResourcePacks().isEmpty());
+  }
+
+  @Test
+  void waitsUntilPlayerHasJoinedServer() {
+    load(lobby, pack("base", BASE));
+    when(connection.getState()).thenReturn(StateRegistry.CONFIG);
+
+    removeAll(survival);
+    waitForRemovalDelay();
+    waitForRemovalDelay();
+    assertSentToClient();
+
+    when(connection.getState()).thenReturn(StateRegistry.PLAY);
+    channel.advanceTimeBy(2, TimeUnit.SECONDS);
+    channel.runPendingTasks();
+    deduplicator.onServerJoin();
+    channel.advanceTimeBy(2, TimeUnit.SECONDS);
+    channel.runPendingTasks();
+    assertSentToClient();
+
+    waitForRemovalDelay();
+    assertSentToClient("remove " + id("base"));
+  }
+
+  @Test
+  void keepsPacksInSameOrder() {
+    load(lobby, pack("base", BASE));
+    load(lobby, pack("overlay", OVERLAY));
+
+    removeAll(survival);
+    assertFalse(send(survival, pack("base", BASE)));
+    assertFalse(send(survival, pack("overlay", OVERLAY)));
+
+    waitForRemovalDelay();
+    assertSentToClient();
+  }
+
+  @Test
+  void sendsOverlayAgainAboveNewPack() {
+    load(lobby, pack("base", BASE));
+    load(lobby, pack("overlay", OVERLAY));
+
+    assertTrue(send(survival, pack("other", OTHER)));
+    respond("other", Status.SUCCESSFUL);
+    assertTrue(send(survival, pack("overlay", OVERLAY)));
+
+    assertSentToClient("send " + id("other"), "remove " + id("overlay"), "send " + id("overlay"));
+  }
+
+  @Test
+  void sendsPacksAgainInDifferentOrder() {
+    load(lobby, pack("base", BASE));
+    load(lobby, pack("overlay", OVERLAY));
+
+    removeAll(survival);
+    assertFalse(send(survival, pack("overlay", OVERLAY)));
+    assertTrue(send(survival, pack("base", BASE)));
+
+    waitForRemovalDelay();
+    assertSentToClient("remove " + id("base"), "send " + id("base"));
+  }
+
+  @Test
+  void ignoresRepeatedPacksOfSameServer() {
+    load(lobby, pack("base", BASE));
+    load(lobby, pack("overlay", OVERLAY));
+
+    assertFalse(send(lobby, pack("base", BASE)));
+    assertFalse(send(lobby, pack("overlay", OVERLAY)));
+    assertSentToClient();
+  }
+
+  @Test
+  void removesPackThatIsStillLoadingImmediately() {
+    load(lobby, pack("base", BASE));
+    send(lobby, pack("loading", OTHER));
+    sentToClient.clear();
+
+    removeAll(survival);
+    assertSentToClient("remove " + id("loading"));
+    assertTrue(send(survival, pack("loading", OTHER)));
+  }
+
+  @Test
+  void sendsPackAgainThatClientFailedToLoad() {
+    send(lobby, pack("base", BASE));
+    respond("base", Status.FAILED_DOWNLOAD);
+
+    assertTrue(send(survival, pack("base", BASE)));
+  }
+
+  @Test
+  void leavesRemovalToVelocityWithoutLoadedPacks() {
+    assertFalse(deduplicator.handleRemoval(null, survival));
+    assertFalse(deduplicator.handleRemoval(id("unknown"), survival));
+  }
+
+  @Test
+  void pluginCanSendRemovedPackAgain() {
+    load(lobby, pack("base", BASE));
+    removeAll(lobby);
+
+    assertDoesNotThrow(() -> handler.checkAlreadyAppliedPack(ByteBufUtil.decodeHexDump(BASE)));
+    handler.queueResourcePack(new VelocityResourcePackInfo.BuilderImpl("https://example.com/plugin")
+        .setHash(ByteBufUtil.decodeHexDump(BASE)).setId(id("plugin")).build());
+    assertSentToClient("remove " + id("base"), "send " + id("plugin"));
+  }
+
+  @Test
+  void pluginCanClearPacks() {
+    load(lobby, pack("base", BASE));
+    removeAll(lobby);
+    handler.clearAppliedResourcePacks();
+
+    assertTrue(send(lobby, pack("base", BASE)));
+  }
+
+  @Test
+  void behavesLikeVelocityWhenDisabled() {
+    configure(false, true);
+    registry.register(BASE, BASE_ORIGINAL);
+    registry.register(BASE_OBFUSCATED_AGAIN, BASE_ORIGINAL);
+    load(lobby, pack("base", BASE));
+
+    assertFalse(send(survival, pack("base", BASE)));
+    assertFalse(deduplicator.handleRemoval(null, survival));
+    assertTrue(send(survival, pack("obfuscated", BASE_OBFUSCATED_AGAIN)));
+  }
+
+  @Test
+  void comparesFilesOnlyWhenObfuscatedPacksAreNotMatched() {
+    configure(true, false);
+    registry.register(BASE, BASE_ORIGINAL);
+    registry.register(BASE_OBFUSCATED_AGAIN, BASE_ORIGINAL);
+    load(lobby, pack("base", BASE));
+
+    assertFalse(send(survival, pack("base", BASE)));
+    assertTrue(send(survival, pack("obfuscated", BASE_OBFUSCATED_AGAIN)));
+  }
+
+  @Test
+  void matchesObfuscatedPackOfOldClient() {
+    createHandler(ProtocolVersion.MINECRAFT_1_19_4);
+    registry.register(BASE, BASE_ORIGINAL);
+    registry.register(BASE_OBFUSCATED_AGAIN, BASE_ORIGINAL);
+    handler.queueResourcePack(pack("base", BASE));
+    respond("base", Status.SUCCESSFUL);
+
+    assertTrue(deduplicator.isDuplicate(pack("other", BASE_OBFUSCATED_AGAIN), null, survival));
+    assertFalse(deduplicator.isDuplicate(pack("other", OTHER), null, survival));
+  }
+
+  private void configure(boolean blockDuplicates, boolean matchObfuscated) {
+    when(server.getPearlWireConfiguration()).thenReturn(new PearlWireConfiguration(
+        new PearlWireConfiguration.ResourcePacks(blockDuplicates, matchObfuscated)));
+  }
+
+  private void createHandler(ProtocolVersion version) {
+    when(player.getProtocolVersion()).thenReturn(version);
+    handler = ResourcePackHandler.create(player, server);
+    deduplicator = handler.getDeduplicator();
+  }
+
+  /** Sends a pack like the session handlers do, and returns whether the client received it. */
+  private boolean send(VelocityServerConnection source, ResourcePackInfo pack) {
+    if (deduplicator.isDuplicate(pack, pack.getId(), source)) {
+      return false;
+    }
+    handler.queueResourcePack(pack);
+    return true;
+  }
+
+  private void load(VelocityServerConnection source, ResourcePackInfo pack) {
+    assertTrue(send(source, pack));
+    respond(pack.getId(), Status.ACCEPTED);
+    respond(pack.getId(), Status.SUCCESSFUL);
+    sentToClient.clear();
+  }
+
+  private void respond(String name, Status status) {
+    respond(id(name), status);
+  }
+
+  private void respond(UUID id, Status status) {
+    handler.onResourcePackResponse(new ResourcePackResponseBundle(id, "", status));
+    channel.runPendingTasks();
+  }
+
+  private void removeAll(VelocityServerConnection source) {
+    assertTrue(deduplicator.handleRemoval(null, source));
+  }
+
+  private void waitForRemovalDelay() {
+    channel.advanceTimeBy(3, TimeUnit.SECONDS);
+    channel.runPendingTasks();
+  }
+
+  private void assertSentToClient(String... packets) {
+    assertEquals(List.of(packets), sentToClient);
+  }
+
+  private static ResourcePackInfo pack(String name, String hash) {
+    return new VelocityResourcePackInfo.BuilderImpl("https://example.com/" + name)
+        .setId(id(name))
+        .setHash(ByteBufUtil.decodeHexDump(hash))
+        .setOrigin(ResourcePackInfo.Origin.DOWNSTREAM_SERVER)
+        .build();
+  }
+
+  private static UUID id(String name) {
+    return UUID.nameUUIDFromBytes(name.getBytes(StandardCharsets.UTF_8));
+  }
+}
