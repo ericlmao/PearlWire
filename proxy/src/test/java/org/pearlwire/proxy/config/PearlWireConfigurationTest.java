@@ -274,6 +274,28 @@ class PearlWireConfigurationTest {
     assertTrue(exception.getMessage().startsWith("server-notifier."), exception.getMessage());
   }
 
+  @Test
+  void readsUpdateFolder() throws IOException {
+    assertEquals("update", readUpdateFolder(""));
+    assertEquals("new", readUpdateFolder("plugins.update-folder = \"new\""));
+    assertEquals("", readUpdateFolder("plugins.update-folder = \"\""));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1", "'.'", "'..'", "'../update'", "'/update'", "'a\\b'", "' '"})
+  void rejectsInvalidUpdateFolder(String value) {
+    IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        () -> readUpdateFolder("plugins.update-folder = " + value));
+
+    assertTrue(exception.getMessage().startsWith("plugins.update-folder"), exception.getMessage());
+  }
+
+  private String readUpdateFolder(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).plugins().updateFolder();
+  }
+
   private ServerNotifierConfiguration readServerNotifier(String text) throws IOException {
     Path path = this.directory.resolve("pearlwire.toml");
     Files.writeString(path, text);

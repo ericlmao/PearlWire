@@ -119,6 +119,7 @@ import org.checkerframework.checker.nullness.qual.Nullable;
 import org.pearlwire.proxy.config.PearlWireConfiguration;
 import org.pearlwire.proxy.connection.player.resourcepack.ObfuscatedPackRegistry;
 import org.pearlwire.proxy.connection.player.resourcepack.PackHashMessageHandler;
+import org.pearlwire.proxy.plugin.PluginUpdater;
 import org.pearlwire.proxy.queue.QueueManager;
 import org.pearlwire.proxy.server.LoadBalancer;
 import org.pearlwire.proxy.server.ServerNotifier;
@@ -481,6 +482,8 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
           return;
         }
 
+        new PluginUpdater(this, pluginPath)
+            .installUpdates(pearlWireConfiguration.plugins().updateFolder());
         pluginManager.loadPlugins(pluginPath);
       }
     } catch (Exception e) {

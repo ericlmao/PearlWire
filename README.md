@@ -37,6 +37,17 @@ into the directory where you want to run PearlWire. Run it with
 `java -jar <filename>`, replacing `<filename>` with the JAR's name. PearlWire creates a default configuration
 file on first launch.
 
+## Plugin updates
+
+To update a plugin, put the new JAR in `plugins/update` and restart the proxy. As
+on Paper, it replaces the installed JAR before the plugins load. PearlWire
+finds the plugin by its ID, so the file names can differ. The plugin then has the
+file name of the new JAR.
+
+JARs of plugins that are not installed stay in the folder. To use another folder
+or turn this off, edit `update-folder` in the `plugins` section of
+`pearlwire.toml`.
+
 ## Plugin libraries
 
 Plugins can have PearlWire download their libraries instead of bundling them.
