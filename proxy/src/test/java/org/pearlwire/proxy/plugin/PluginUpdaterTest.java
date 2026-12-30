@@ -97,6 +97,36 @@ class PluginUpdaterTest {
   }
 
   @Test
+  void keepsPluginThatIsInstalledTwice() throws IOException {
+    jar(this.plugins.resolve("example-1.jar"), "example", "1");
+    jar(this.plugins.resolve("example-2.jar"), "example", "2");
+    jar(this.updates.resolve("example-3.jar"), "example", "3");
+
+    installUpdates("update");
+
+    assertEquals(Map.of("example-1.jar", "1", "example-2.jar", "2"), versions(this.plugins));
+    assertEquals(Map.of("example-3.jar", "3"), versions(this.updates));
+  }
+
+  @Test
+  void keepsPluginsIfUpdateFolderIsPluginFolder() throws IOException {
+    jar(this.plugins.resolve("example.jar"), "example", "1");
+
+    installUpdates(".");
+
+    assertEquals(Map.of("example.jar", "1"), versions(this.plugins));
+  }
+
+  @Test
+  void invalidFolderNameDoesNotThrow() throws IOException {
+    jar(this.plugins.resolve("example.jar"), "example", "1");
+
+    installUpdates("\0");
+
+    assertEquals(Map.of("example.jar", "1"), versions(this.plugins));
+  }
+
+  @Test
   void ignoresIncompleteUpdate() throws IOException {
     jar(this.plugins.resolve("example.jar"), "example", "1");
     jar(this.plugins.resolve("other.jar"), "other", "1");

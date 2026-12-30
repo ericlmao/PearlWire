@@ -63,20 +63,31 @@ public final class PluginUpdater {
    *                     it is empty or the folder doesn't exist
    */
   public void installUpdates(String updateFolder) {
-    Path updateDirectory = this.pluginDirectory.resolve(updateFolder);
-    if (updateFolder.isEmpty() || !Files.isDirectory(updateDirectory)) {
+    if (updateFolder.isEmpty()) {
       return;
     }
 
     try {
+      Path updateDirectory = this.pluginDirectory.resolve(updateFolder);
+      if (!Files.isDirectory(updateDirectory)) {
+        return;
+      }
+      // Each plugin would be its own update and get deleted
+      if (Files.isSameFile(updateDirectory, this.pluginDirectory)) {
+        logger.error("Not updating plugins because {} is the plugin folder itself",
+            updateDirectory);
+        return;
+      }
+
       Map<String, List<Path>> updates = findUpdates(updateDirectory);
       if (updates.isEmpty()) {
         return;
       }
-      Map<String, Path> installed = findInstalled();
-      updates.forEach((id, jars) -> install(id, jars, installed.get(id)));
-    } catch (IOException e) {
-      logger.error("Unable to look for plugin updates in {}", updateDirectory, e);
+      Map<String, List<Path>> installed = findInstalled();
+      updates.forEach((id, jars) -> install(id, jars, installed.getOrDefault(id, List.of())));
+    } catch (IOException | RuntimeException e) {
+      // The proxy still has to load the plugins
+      logger.error("Unable to install the plugin updates in {}", updateFolder, e);
     }
   }
 
@@ -94,11 +105,12 @@ public final class PluginUpdater {
     return updates;
   }
 
-  private Map<String, Path> findInstalled() throws IOException {
-    Map<String, Path> installed = new LinkedHashMap<>();
+  private Map<String, List<Path>> findInstalled() throws IOException {
+    Map<String, List<Path>> installed = new LinkedHashMap<>();
     for (Path jar : listJars(this.pluginDirectory)) {
       try {
-        installed.putIfAbsent(this.loader.loadCandidate(jar).getId(), jar);
+        PluginDescription description = this.loader.loadCandidate(jar);
+        installed.computeIfAbsent(description.getId(), id -> new ArrayList<>()).add(jar);
       } catch (Exception e) {
         // The plugin manager reports this when it loads the plugins
         logger.debug("Unable to read plugin {}", jar, e);
@@ -116,27 +128,28 @@ public final class PluginUpdater {
     return jars;
   }
 
-  private void install(String id, List<Path> updates, Path installed) {
-    if (installed == null) {
-      logger.warn("Not installing {} because there is no plugin with the ID {} to update. Move new "
-          + "plugins to {}", updates, id, this.pluginDirectory);
+  private void install(String id, List<Path> updates, List<Path> installed) {
+    if (installed.isEmpty()) {
+      logger.warn("Not installing {} because no readable plugin with the ID {} is installed. Move "
+          + "new plugins to {}", updates, id, this.pluginDirectory);
       return;
     }
-    if (updates.size() > 1) {
-      logger.error("Not updating plugin {} because there are several updates for it: {}", id,
-          updates);
+    if (updates.size() > 1 || installed.size() > 1) {
+      logger.error("Not updating plugin {} because several files have this ID. Installed: {}, "
+          + "updates: {}", id, installed, updates);
       return;
     }
 
+    Path plugin = installed.getFirst();
     Path update = updates.getFirst();
     try {
-      replace(installed, update);
+      replace(plugin, update);
     } catch (IOException e) {
       logger.error("Unable to update plugin {} with {}", id, update, e);
       return;
     }
-    Path current = rename(installed, update.getFileName());
-    logger.info("Updated plugin {}: {} is now {}", id, installed.getFileName(),
+    Path current = rename(plugin, update.getFileName());
+    logger.info("Updated plugin {}: {} is now {}", id, plugin.getFileName(),
         current.getFileName());
 
     try {
@@ -152,7 +165,7 @@ public final class PluginUpdater {
     Path copy = installed.resolveSibling(installed.getFileName() + ".update");
     try {
       Files.copy(update, copy, StandardCopyOption.REPLACE_EXISTING);
-      Files.move(copy, installed, StandardCopyOption.REPLACE_EXISTING);
+      Files.move(copy, installed, StandardCopyOption.ATOMIC_MOVE);
     } finally {
       Files.deleteIfExists(copy);
     }

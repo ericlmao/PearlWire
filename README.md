@@ -42,7 +42,7 @@ file on first launch.
 To update a plugin, put the new JAR in `plugins/update` and restart the proxy. As
 on Paper, it replaces the installed JAR before the plugins load. PearlWire
 finds the plugin by its ID, so the file names can differ. The plugin then has the
-file name of the new JAR.
+file name of the new JAR, unless another file already has that name.
 
 JARs of plugins that are not installed stay in the folder. To use another folder
 or turn this off, edit `update-folder` in the `plugins` section of
