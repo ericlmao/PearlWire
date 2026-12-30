@@ -1,5 +1,12 @@
 # PearlWire's own settings. The settings from Velocity are in velocity.toml.
 
+[plugins]
+# The folder for plugin updates, inside the plugins folder. When the proxy starts, it replaces each
+# plugin with the JAR in this folder that has the same plugin ID, and removes that JAR from the
+# folder. The file names don't have to match. It doesn't install new plugins from there.
+# An empty name turns this off.
+update-folder = "update"
+
 [resource-packs]
 # Should players keep a resource pack when they switch to a server that uses the same one? Servers
 # often remove all packs before they send their own, so the client unloads the pack and loads it

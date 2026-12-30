@@ -181,7 +181,7 @@ class ServerNotifierTest {
 
   private void configure(ServerNotifierConfiguration settings) {
     when(this.server.getPearlWireConfiguration())
-        .thenReturn(new PearlWireConfiguration(null, null, null, settings));
+        .thenReturn(new PearlWireConfiguration(null, null, null, settings, null));
   }
 
   private void check(boolean... results) {
