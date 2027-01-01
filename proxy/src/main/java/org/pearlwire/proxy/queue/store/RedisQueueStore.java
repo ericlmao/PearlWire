@@ -31,10 +31,8 @@ import java.util.Set;
 import java.util.UUID;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.pearlwire.proxy.config.QueueConfiguration;
+import org.pearlwire.proxy.redis.RedisClients;
 import org.pearlwire.proxy.server.ServerCapacity;
-import redis.clients.jedis.ConnectionPoolConfig;
-import redis.clients.jedis.DefaultJedisClientConfig;
-import redis.clients.jedis.HostAndPort;
 import redis.clients.jedis.RedisClient;
 import redis.clients.jedis.exceptions.JedisException;
 import redis.clients.jedis.exceptions.JedisNoScriptException;
@@ -45,7 +43,6 @@ import redis.clients.jedis.exceptions.JedisNoScriptException;
  */
 public final class RedisQueueStore implements QueueStore {
 
-  private static final int TIMEOUT_MILLIS = 2000;
   private static final String SCRIPT = loadScript();
 
   private final RedisClient client;
@@ -63,27 +60,8 @@ public final class RedisQueueStore implements QueueStore {
    * @param settings the settings of the connection
    */
   public RedisQueueStore(QueueConfiguration.Redis settings) {
-    ConnectionPoolConfig pool = new ConnectionPoolConfig();
-    pool.setMaxTotal(2);
-    pool.setMaxWait(Duration.ofMillis(TIMEOUT_MILLIS));
-    pool.setJmxEnabled(false);
-    // Otherwise the first operation after a restart of Redis fails
-    pool.setTestOnBorrow(true);
-
-    this.client = RedisClient.builder()
-        .hostAndPort(new HostAndPort(settings.host(), settings.port()))
-        .clientConfig(DefaultJedisClientConfig.builder()
-            .connectionTimeoutMillis(TIMEOUT_MILLIS)
-            .socketTimeoutMillis(TIMEOUT_MILLIS)
-            .user(settings.username().isEmpty() ? null : settings.username())
-            .password(settings.password().isEmpty() ? null : settings.password())
-            .database(settings.database())
-            .ssl(settings.tls())
-            .build())
-        .poolConfig(pool)
-        .build();
-    // The braces keep all keys on the same node of a cluster
-    this.keys = List.of("pearlwire:{" + settings.network() + "}:queue:");
+    this.client = RedisClients.create(settings);
+    this.keys = List.of(RedisClients.keyPrefix(settings) + "queue:");
   }
 
   private static String loadScript() {

@@ -116,6 +116,29 @@ A server that doesn't respond while a player logs in to it has 6 seconds before
 PearlWire tries the next one. Change `login-timeout` in the `server-connections`
 section of `pearlwire.toml` if your servers need longer to let players in.
 
+## Transfers on shutdown
+
+With several proxies, players can move to another one when a proxy shuts down,
+instead of being disconnected. Every proxy needs the same Redis settings as for
+[shared queues](#server-queues), and the address where clients can reach it:
+
+```toml
+[shutdown-transfer]
+enabled = true
+address = "proxy-1.example.com:25565"
+```
+
+Also set `accepts-transfers = true` in `velocity.toml`, or the proxy won't
+receive players. They go to the running proxy with the fewest players, where they
+join like new players. Clients older than 1.20.5 are still disconnected, and so is
+everyone if no other proxy is running.
+
+The proxies trust the addresses in Redis, so anyone who can write to it can send
+your players to their own server. Protect Redis with a password and a firewall.
+
+Shutting down can take up to 10 seconds longer, so give the proxy enough time
+before your service manager or container stops it.
+
 ## Forwarding modes
 
 Servers can use a different player info forwarding mode than
@@ -237,7 +260,7 @@ codebase.
 The queues use [Jedis](https://github.com/redis/jedis), which is licensed under
 the MIT license, to connect to Redis.
 
-The flood limits, timeouts and forwarding modes are adapted from
-[Velocity-CTD](https://github.com/GemstoneGG/Velocity-CTD).
+The flood limits, timeouts, forwarding modes and transfers on shutdown are adapted
+from [Velocity-CTD](https://github.com/GemstoneGG/Velocity-CTD).
 
 The plugin loaders are adapted from [Paper](https://github.com/PaperMC/Paper).

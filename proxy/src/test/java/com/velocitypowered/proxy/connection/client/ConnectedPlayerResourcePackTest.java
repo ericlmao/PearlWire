@@ -18,11 +18,14 @@
 package com.velocitypowered.proxy.connection.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.velocitypowered.api.event.connection.PreTransferEvent;
 import com.velocitypowered.api.event.player.PlayerResourcePackStatusEvent.Status;
 import com.velocitypowered.api.network.HandshakeIntent;
 import com.velocitypowered.api.network.ProtocolVersion;
@@ -32,6 +35,7 @@ import com.velocitypowered.proxy.connection.ConnectionTypes;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
 import com.velocitypowered.proxy.event.MockEventManager;
+import com.velocitypowered.proxy.event.VelocityEventManager;
 import com.velocitypowered.proxy.protocol.packet.RemoveResourcePackPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackRequestPacket;
 import com.velocitypowered.proxy.protocol.packet.ResourcePackResponsePacket;
@@ -41,6 +45,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,12 +60,13 @@ class ConnectedPlayerResourcePackTest {
 
   private final EmbeddedChannel channel = new EmbeddedChannel();
   private final List<UUID> removedFromClient = new ArrayList<>();
+  private VelocityServer server;
   private ConnectedPlayer player;
 
   @BeforeEach
   void setUp() {
     MockEventManager eventManager = new MockEventManager();
-    VelocityServer server = mock(VelocityServer.class);
+    server = mock(VelocityServer.class);
     when(server.getEventManager()).thenReturn(eventManager);
     when(server.getObfuscatedPackRegistry()).thenReturn(new ObfuscatedPackRegistry());
     PearlWireConfiguration configuration = mock(PearlWireConfiguration.class);
@@ -113,6 +119,21 @@ class ConnectedPlayerResourcePackTest {
 
     player.transferToHost(new InetSocketAddress("localhost", 25565));
     assertEquals(List.of(OLD_ID), removedFromClient);
+  }
+
+  @Test
+  void tellsIfTransferIsAllowed() {
+    InetSocketAddress address = new InetSocketAddress("localhost", 25565);
+    assertTrue(player.transfer(address).join());
+
+    VelocityEventManager eventManager = mock(VelocityEventManager.class);
+    when(server.getEventManager()).thenReturn(eventManager);
+    when(eventManager.fire(any(PreTransferEvent.class))).thenAnswer(call -> {
+      PreTransferEvent event = call.getArgument(0);
+      event.setResult(PreTransferEvent.TransferResult.denied());
+      return CompletableFuture.completedFuture(event);
+    });
+    assertFalse(player.transfer(address).join());
   }
 
   /** Lets the client keep a pack of one server that another one sends with a different ID. */

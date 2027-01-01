@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.velocitypowered.proxy.config.PlayerInfoForwarding;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -319,6 +320,37 @@ class PearlWireConfigurationTest {
         readServerConnections("server-connections.login-timeout = 20"));
     assertThrows(IllegalArgumentException.class,
         () -> readServerConnections("server-connections.login-timeout = 0"));
+  }
+
+  @Test
+  void readsShutdownTransfer() throws IOException {
+    assertEquals(new ShutdownTransferConfiguration(false, null), readShutdownTransfer(""));
+    assertEquals(
+        new ShutdownTransferConfiguration(true,
+            InetSocketAddress.createUnresolved("play.example.com", 25570)),
+        readShutdownTransfer("""
+            [shutdown-transfer]
+            enabled = true
+            address = "play.example.com:25570"
+            """));
+    assertEquals(new InetSocketAddress("203.0.113.5", 25565),
+        readShutdownTransfer("shutdown-transfer.address = \"203.0.113.5\"").address());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"play.example.com:0", "play.example.com:70000", "play example", ":25565"})
+  void rejectsInvalidShutdownTransferAddress(String address) {
+    IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        () -> readShutdownTransfer("shutdown-transfer.address = \"" + address + "\""));
+
+    assertTrue(exception.getMessage().startsWith("shutdown-transfer.address"),
+        exception.getMessage());
+  }
+
+  private ShutdownTransferConfiguration readShutdownTransfer(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).shutdownTransfer();
   }
 
   @Test

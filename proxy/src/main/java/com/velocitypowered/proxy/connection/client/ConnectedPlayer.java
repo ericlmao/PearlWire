@@ -1100,7 +1100,17 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
             this.getProtocolVersion().compareTo(ProtocolVersion.MINECRAFT_1_20_5) >= 0,
             "Player version must be 1.20.5 to be able to transfer to another host");
 
-    server.getEventManager().fire(new PreTransferEvent(this, address)).thenAccept((event) -> {
+    transfer(address);
+  }
+
+  /**
+   * Transfers this player to another host unless a plugin denies it.
+   *
+   * @param address the address of the host
+   * @return whether the client was told to connect to the host
+   */
+  public CompletableFuture<Boolean> transfer(final InetSocketAddress address) {
+    return server.getEventManager().fire(new PreTransferEvent(this, address)).thenApply(event -> {
       if (event.getResult().isAllowed()) {
         InetSocketAddress resultedAddress = event.getResult().address();
         if (resultedAddress == null) {
@@ -1110,6 +1120,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
         connection.write(new TransferPacket(
             resultedAddress.getHostString(), resultedAddress.getPort()));
       }
+      return event.getResult().isAllowed();
     });
   }
 

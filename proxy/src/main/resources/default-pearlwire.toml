@@ -50,6 +50,19 @@ login-timeout = 6
 # player, so a firewall has to block that. Clients older than 1.13 can't join servers with "modern".
 [server-connections.forwarding-modes]
 
+[shutdown-transfer]
+# When this proxy shuts down, should it send its players to another proxy instead of disconnecting
+# them? This needs the same [queue.redis] settings on all proxies, with enabled = true, and works with
+# clients since 1.20.5. Players go to the running proxy with the fewest players that has an address
+# below. If there is none, they are disconnected.
+enabled = false
+
+# The address of this proxy, which the other proxies send their players to. Clients have to be able to
+# reach it, so don't use an internal address. accepts-transfers in velocity.toml also has to be true.
+# With an empty address, this proxy only sends players to the others. For example:
+#   address = "proxy-1.example.com:25565"
+address = ""
+
 [load-balancing]
 # The servers to spread players over when they join the proxy. An empty list turns this off. For
 # example:
