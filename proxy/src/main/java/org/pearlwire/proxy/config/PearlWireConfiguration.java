@@ -36,10 +36,16 @@ import java.util.Map;
  * @param queue the {@code queue} section
  * @param serverNotifier the {@code server-notifier} section
  * @param plugins the {@code plugins} section
+ * @param floodLimits the {@code flood-limits} section
+ * @param serverConnections the {@code server-connections} section
+ * @param shutdownTransfer the {@code shutdown-transfer} section
+ * @param serverLinks the {@code server-links} section
  */
 public record PearlWireConfiguration(ResourcePacks resourcePacks,
     LoadBalancingConfiguration loadBalancing, QueueConfiguration queue,
-    ServerNotifierConfiguration serverNotifier, PluginsConfiguration plugins) {
+    ServerNotifierConfiguration serverNotifier, PluginsConfiguration plugins,
+    FloodLimitsConfiguration floodLimits, ServerConnectionsConfiguration serverConnections,
+    ShutdownTransferConfiguration shutdownTransfer, ServerLinksConfiguration serverLinks) {
 
   /** Where the proxy reads its configuration from. */
   public static final Path PATH = Path.of("pearlwire.toml");
@@ -84,7 +90,11 @@ public record PearlWireConfiguration(ResourcePacks resourcePacks,
           LoadBalancingConfiguration.read(config),
           QueueConfiguration.read(config, defaultConfig, environment),
           ServerNotifierConfiguration.read(config, defaultConfig),
-          PluginsConfiguration.read(config, defaultConfig));
+          PluginsConfiguration.read(config, defaultConfig),
+          FloodLimitsConfiguration.read(config, defaultConfig),
+          ServerConnectionsConfiguration.read(config, defaultConfig),
+          ShutdownTransferConfiguration.read(config, defaultConfig),
+          ServerLinksConfiguration.read(config));
     }
     ConfigurationUpdater.update(path, defaultText);
     return configuration;

@@ -180,8 +180,9 @@ class ServerNotifierTest {
   }
 
   private void configure(ServerNotifierConfiguration settings) {
-    when(this.server.getPearlWireConfiguration())
-        .thenReturn(new PearlWireConfiguration(null, null, null, settings, null));
+    PearlWireConfiguration configuration = mock(PearlWireConfiguration.class);
+    when(configuration.serverNotifier()).thenReturn(settings);
+    when(this.server.getPearlWireConfiguration()).thenReturn(configuration);
   }
 
   private void check(boolean... results) {

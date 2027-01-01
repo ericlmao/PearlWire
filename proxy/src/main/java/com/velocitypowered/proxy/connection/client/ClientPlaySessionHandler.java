@@ -423,6 +423,10 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
               backendConn.write(packet.retain());
             }
           } else {
+            int size = packet.content().readableBytes();
+            if (!player.getPendingPluginMessages().reserve(size)) {
+              return true;
+            }
             byte[] copy = ByteBufUtil.getBytes(packet.content());
             PluginMessageEvent event = new PluginMessageEvent(player, serverConn, id, copy);
             server.getEventManager().fire(event).thenAcceptAsync(pme -> {
@@ -440,7 +444,7 @@ public class ClientPlaySessionHandler implements MinecraftSessionHandler {
             }, backendConn.eventLoop()).exceptionally((ex) -> {
               logger.error("Exception while handling plugin message packet for {}", player, ex);
               return null;
-            });
+            }).thenRun(() -> player.getPendingPluginMessages().release(size));
           }
         }
       }

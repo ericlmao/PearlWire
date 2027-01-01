@@ -68,6 +68,7 @@ import com.velocitypowered.proxy.protocol.packet.TabCompleteResponsePacket;
 import com.velocitypowered.proxy.protocol.packet.TransferPacket;
 import com.velocitypowered.proxy.protocol.packet.UpsertPlayerInfoPacket;
 import com.velocitypowered.proxy.protocol.packet.chat.ComponentHolder;
+import com.velocitypowered.proxy.protocol.packet.config.ClientboundServerLinksPacket;
 import com.velocitypowered.proxy.protocol.packet.config.StartUpdatePacket;
 import com.velocitypowered.proxy.protocol.util.DeferredByteBufHolder;
 import com.velocitypowered.proxy.protocol.util.PluginMessageUtil;
@@ -172,6 +173,12 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
     // We receive this if the connection is reconfigured
     packet.setOnlineMode(serverConn.getPlayer().isOnlineMode());
     return false; // forward
+  }
+
+  @Override
+  public boolean handle(ClientboundServerLinksPacket packet) {
+    serverConn.getPlayer().getPlayerServerLinks().onServerLinks(serverConn, packet);
+    return true;
   }
 
   @Override
@@ -500,8 +507,9 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
   @Override
   public void exception(Throwable throwable) {
     exceptionTriggered = true;
-    serverConn.getPlayer().handleConnectionException(serverConn.getServer(), throwable,
-        !(throwable instanceof ReadTimeoutException));
+    boolean safe = !(throwable instanceof ReadTimeoutException)
+        || server.getConfiguration().isFailoverOnUnexpectedServerDisconnect();
+    serverConn.getPlayer().handleConnectionException(serverConn.getServer(), throwable, safe);
   }
 
   public VelocityServer getServer() {

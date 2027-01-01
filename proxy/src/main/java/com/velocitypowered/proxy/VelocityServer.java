@@ -117,12 +117,15 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.pearlwire.proxy.config.PearlWireConfiguration;
+import org.pearlwire.proxy.connection.ForwardingModes;
+import org.pearlwire.proxy.connection.player.PlayerServerLinks;
 import org.pearlwire.proxy.connection.player.resourcepack.ObfuscatedPackRegistry;
 import org.pearlwire.proxy.connection.player.resourcepack.PackHashMessageHandler;
 import org.pearlwire.proxy.plugin.PluginUpdater;
 import org.pearlwire.proxy.queue.QueueManager;
 import org.pearlwire.proxy.server.LoadBalancer;
 import org.pearlwire.proxy.server.ServerNotifier;
+import org.pearlwire.proxy.transfer.ShutdownTransfer;
 
 /**
  * Implementation of {@link ProxyServer}.
@@ -172,6 +175,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
   private final QueueManager queueManager = new QueueManager(this);
   private final LoadBalancer loadBalancer = new LoadBalancer(this);
   private final ServerNotifier serverNotifier = new ServerNotifier(this);
+  private final ShutdownTransfer shutdownTransfer = new ShutdownTransfer(this);
   private @MonotonicNonNull KeyPair serverKeyPair;
   private final ServerMap servers;
   private final VelocityCommandManager commandManager;
@@ -360,6 +364,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     } else {
       this.cm.bind(configuration.getBind());
     }
+    shutdownTransfer.reload();
 
     final Boolean haproxy = this.options.isHaproxy();
     if (haproxy != null) {
@@ -459,6 +464,8 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
 
     try {
       pearlWireConfiguration = PearlWireConfiguration.read(PearlWireConfiguration.PATH);
+      ForwardingModes.validate(configuration,
+          pearlWireConfiguration.serverConnections().forwardingModes());
       packHashMessageHandler.onConfigurationLoad();
     } catch (Exception e) {
       logger.error("Unable to read/load/save your pearlwire.toml. The server will shut down.", e);
@@ -537,6 +544,8 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     if (!newConfiguration.validate()) {
       return false;
     }
+    ForwardingModes.validate(newConfiguration,
+        newPearlWireConfiguration.serverConnections().forwardingModes());
 
     // Re-register servers. If a server is being replaced or removed, make sure to note what
     // players need to move back to a fallback server.
@@ -631,11 +640,17 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     commandManager.setAnnounceProxyCommands(newConfiguration.isAnnounceProxyCommands());
     ipAttemptLimiter = Ratelimiters.createWithMilliseconds(newConfiguration.getLoginRatelimit());
     this.configuration = newConfiguration;
+    final boolean haveLinksChanged =
+        !newPearlWireConfiguration.serverLinks().equals(pearlWireConfiguration.serverLinks());
     this.pearlWireConfiguration = newPearlWireConfiguration;
+    if (haveLinksChanged) {
+      PlayerServerLinks.reload(connectionsByUuid.values());
+    }
     packHashMessageHandler.onConfigurationLoad();
     queueManager.reload();
     loadBalancer.reload();
     serverNotifier.reload();
+    shutdownTransfer.reload();
     eventManager.fireAndForget(new ProxyReloadEvent());
     return true;
   }
@@ -659,6 +674,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
       console.stopping();
       logger.info("Shutting down the proxy...");
 
+      shutdownTransfer.close();
       // Stop accepting new connections, but keep DNS available to pre-shutdown handlers.
       cm.closeEndpoints(true);
 
@@ -679,9 +695,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
       cm.shutdown();
 
       ImmutableList<ConnectedPlayer> players = ImmutableList.copyOf(connectionsByUuid.values());
-      for (ConnectedPlayer player : players) {
-        player.disconnect(reason);
-      }
+      shutdownTransfer.evacuate(players, reason);
 
       try {
         boolean timedOut = false;
@@ -754,6 +768,7 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
 
   @Override
   public void closeListeners() {
+    this.shutdownTransfer.close();
     this.cm.closeEndpoints(false);
   }
 

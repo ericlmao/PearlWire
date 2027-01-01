@@ -27,6 +27,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
+import org.pearlwire.proxy.connection.client.PendingPackets;
 
 /**
  * A precisely ordered queue which allows for outside entries into the ordered queue through
@@ -36,6 +37,7 @@ public class ChatQueue implements AutoCloseable {
 
   private final Object internalLock = new Object();
   private final ConnectedPlayer player;
+  private final PendingPackets pendingPackets;
   private final ChatState chatState = new ChatState();
   private CompletableFuture<Void> head = CompletableFuture.completedFuture(null);
 
@@ -44,10 +46,26 @@ public class ChatQueue implements AutoCloseable {
   /**
    * Instantiates a {@link ChatQueue} for a specific {@link ConnectedPlayer}.
    *
-   * @param player the {@link ConnectedPlayer} to maintain the queue for.
+   * @param player         the {@link ConnectedPlayer} to maintain the queue for.
+   * @param pendingPackets counts the packets from the client that are in the queue.
    */
-  public ChatQueue(ConnectedPlayer player) {
+  public ChatQueue(ConnectedPlayer player, PendingPackets pendingPackets) {
     this.player = player;
+    this.pendingPackets = pendingPackets;
+  }
+
+  private void queueClientTask(Task task) {
+    synchronized (internalLock) {
+      if (pendingPackets.reserve(0)) {
+        try {
+          queueTask(task);
+        } catch (RuntimeException e) {
+          pendingPackets.release(0);
+          throw e;
+        }
+        head = head.whenComplete((ignored, ex) -> pendingPackets.release(0));
+      }
+    }
   }
 
   private void queueTask(Task task) {
@@ -80,7 +98,7 @@ public class ChatQueue implements AutoCloseable {
    * @param lastSeenMessages the new {@link LastSeenMessages} last seen messages to update the internal chat state.
    */
   public void queuePacket(Function<LastSeenMessages, CompletableFuture<MinecraftPacket>> nextPacket, @Nullable Instant timestamp, @Nullable LastSeenMessages lastSeenMessages) {
-    queueTask((chatState, smc) -> {
+    queueClientTask((chatState, smc) -> {
       LastSeenMessages newLastSeenMessages = chatState.updateFromMessage(timestamp, lastSeenMessages);
       return nextPacket.apply(newLastSeenMessages).thenCompose(packet -> writePacket(packet, smc));
     });
@@ -88,7 +106,8 @@ public class ChatQueue implements AutoCloseable {
 
   /**
    * Hijacks the latest sent packet's chat state to provide an in-order packet without polling the
-   * physical, or prior packets sent through the stream.
+   * physical, or prior packets sent through the stream. The client didn't send this packet, so it doesn't count
+   * towards the limit of packets that can wait.
    *
    * @param packetFunction a function that maps the prior {@link ChatState} into a new packet.
    * @param <T>            the type of packet to send.
@@ -101,7 +120,7 @@ public class ChatQueue implements AutoCloseable {
   }
 
   public void handleAcknowledgement(int offset) {
-    queueTask((chatState, smc) -> {
+    queueClientTask((chatState, smc) -> {
       int ackCountToForward = chatState.accumulateAckCount(offset);
       if (ackCountToForward > 0) {
         return writePacket(new ChatAcknowledgementPacket(ackCountToForward), smc);

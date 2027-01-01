@@ -138,7 +138,7 @@ public class ConfigSessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(ClientboundServerLinksPacket packet) {
-    serverConn.getPlayer().getConnection().write(packet);
+    serverConn.getPlayer().getPlayerServerLinks().onServerLinks(serverConn, packet);
     return true;
   }
 
@@ -240,6 +240,7 @@ public class ConfigSessionHandler implements MinecraftSessionHandler {
 
     smc.getChannel().pipeline().get(MinecraftVarintFrameDecoder.class).setState(StateRegistry.PLAY);
     smc.getChannel().pipeline().get(MinecraftDecoder.class).setState(StateRegistry.PLAY);
+    player.getPlayerServerLinks().onConfigurationFinish(serverConn);
     //noinspection DataFlowIssue
     configHandler.handleBackendFinishUpdate(serverConn).thenRunAsync(() -> {
       smc.write(FinishedUpdatePacket.INSTANCE);

@@ -22,12 +22,18 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.velocitypowered.api.util.ServerLink;
+import com.velocitypowered.proxy.config.PlayerInfoForwarding;
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -35,6 +41,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pearlwire.proxy.config.LoadBalancingConfiguration.Strategy;
 import org.pearlwire.proxy.config.PearlWireConfiguration.ResourcePacks;
+import org.pearlwire.proxy.config.ServerLinksConfiguration.Link;
 
 class PearlWireConfigurationTest {
 
@@ -288,6 +295,153 @@ class PearlWireConfigurationTest {
         () -> readUpdateFolder("plugins.update-folder = " + value));
 
     assertTrue(exception.getMessage().startsWith("plugins.update-folder"), exception.getMessage());
+  }
+
+  @Test
+  void readsFloodLimits() throws IOException {
+    assertEquals(new FloodLimitsConfiguration(1024, 4096, 256, 128), readFloodLimits(""));
+    assertEquals(new FloodLimitsConfiguration(1, 2, 3, 4), readFloodLimits("""
+        [flood-limits]
+        plugin-messages = 1
+        plugin-message-size = 2
+        chat-packets = 3
+        backend-pings = 4
+        """));
+    assertThrows(IllegalArgumentException.class,
+        () -> readFloodLimits("flood-limits.chat-packets = 0"));
+  }
+
+  private FloodLimitsConfiguration readFloodLimits(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).floodLimits();
+  }
+
+  @Test
+  void readsServerConnections() throws IOException {
+    assertEquals(new ServerConnectionsConfiguration(Duration.ofSeconds(6), Map.of()),
+        readServerConnections(""));
+    assertEquals(new ServerConnectionsConfiguration(Duration.ofSeconds(20), Map.of()),
+        readServerConnections("server-connections.login-timeout = 20"));
+    assertThrows(IllegalArgumentException.class,
+        () -> readServerConnections("server-connections.login-timeout = 0"));
+  }
+
+  @Test
+  void readsShutdownTransfer() throws IOException {
+    assertEquals(new ShutdownTransferConfiguration(false, null), readShutdownTransfer(""));
+    assertEquals(
+        new ShutdownTransferConfiguration(true,
+            InetSocketAddress.createUnresolved("play.example.com", 25570)),
+        readShutdownTransfer("""
+            [shutdown-transfer]
+            enabled = true
+            address = "play.example.com:25570"
+            """));
+    assertEquals(new InetSocketAddress("203.0.113.5", 25565),
+        readShutdownTransfer("shutdown-transfer.address = \"203.0.113.5\"").address());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"play.example.com:0", "play.example.com:70000", "play example", ":25565"})
+  void rejectsInvalidShutdownTransferAddress(String address) {
+    IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        () -> readShutdownTransfer("shutdown-transfer.address = \"" + address + "\""));
+
+    assertTrue(exception.getMessage().startsWith("shutdown-transfer.address"),
+        exception.getMessage());
+  }
+
+  private ShutdownTransferConfiguration readShutdownTransfer(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).shutdownTransfer();
+  }
+
+  @Test
+  void readsServerLinks() throws IOException {
+    assertEquals(new ServerLinksConfiguration(List.of()), readServerLinks(""));
+
+    Link website = new Link(null, Component.text("Website", NamedTextColor.RED),
+        "https://example.com", Set.of());
+    Link bugs = new Link(ServerLink.Type.BUG_REPORT, null, "http://example.com/bugs",
+        Set.of("lobby", "survival"));
+    Link discord = new Link(null, Component.text("Discord"), "https://discord.example.com",
+        Set.of("lobby"));
+    ServerLinksConfiguration links = readServerLinks("""
+        [server-links.website]
+        label = "<red>Website"
+        url = "https://example.com"
+        [server-links.bugs]
+        type = "bug-report"
+        url = "http://example.com/bugs"
+        servers = ["Lobby", "survival"]
+        [server-links.a]
+        label = "Discord"
+        url = "https://discord.example.com"
+        servers = ["lobby"]
+        """);
+    assertEquals(List.of(website, bugs, discord), links.links());
+    assertEquals(List.of(website, bugs), links.forServer("Survival"));
+    assertEquals(List.of(website), links.forServer("other"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "label = \"a\"",
+      "url = \"https://example.com\"",
+      "label = \"a\"\ntype = \"news\"\nurl = \"https://example.com\"",
+      "type = \"blog\"\nurl = \"https://example.com\"",
+      "label = \"a\"\nurl = \"example.com\"",
+      "label = \"a\"\nurl = \"ftp://example.com\"",
+      "label = \"a\"\nurl = \"https://exa mple.com\"",
+      "label = \"a\"\nurl = \"https://example.com\"\nservers = \"lobby\"",
+      "label = \"a\"\nurl = \"https://example.com\"\nserver = [\"lobby\"]",
+  })
+  void rejectsInvalidServerLinks(String settings) {
+    IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        () -> readServerLinks("[server-links.link]\n" + settings));
+
+    assertTrue(exception.getMessage().startsWith("server-links.link"), exception.getMessage());
+  }
+
+  private ServerLinksConfiguration readServerLinks(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).serverLinks();
+  }
+
+  @Test
+  void readsForwardingModes() throws IOException {
+    assertEquals(
+        Map.of("lobby", PlayerInfoForwarding.LEGACY, "1.8", PlayerInfoForwarding.BUNGEEGUARD),
+        readServerConnections("""
+            [server-connections.forwarding-modes]
+            Lobby = "legacy"
+            "1.8" = "BungeeGuard"
+            """).forwardingModes());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "lobby = \"moderm\"",
+      "lobby = \"\"",
+      "lobby = true",
+      "1.8 = \"modern\"",
+      "lobby = \"modern\"\nLobby = \"none\"",
+  })
+  void rejectsInvalidForwardingModes(String setting) {
+    IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        () -> readServerConnections("[server-connections.forwarding-modes]\n" + setting));
+
+    assertTrue(exception.getMessage().startsWith("server-connections.forwarding-modes"),
+        exception.getMessage());
+  }
+
+  private ServerConnectionsConfiguration readServerConnections(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).serverConnections();
   }
 
   private String readUpdateFolder(String text) throws IOException {

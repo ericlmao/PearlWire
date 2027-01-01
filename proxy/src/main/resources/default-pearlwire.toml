@@ -21,6 +21,65 @@ block-duplicates = true
 # effect if block-duplicates is false.
 match-obfuscated = true
 
+[flood-limits]
+# Packets wait in memory while plugins handle them. Players who send too many at once are disconnected.
+# How many plugin messages of a player can wait, and how many KiB they can have together. Mods use
+# plugin messages to talk to the server.
+plugin-messages = 1024
+plugin-message-size = 4096
+
+# How many chat messages and commands of a player can wait.
+chat-packets = 256
+
+# How many times per second the proxy pings each server if ping-passthrough is on in velocity.toml.
+# Server list pings with the same version and address share the answer of the server for a second.
+# Above the limit, the proxy answers with its own description and player count.
+backend-pings = 128
+
+[server-connections]
+# How many seconds a server can be silent while a player logs in to it. After that, the proxy tries the
+# next server. Raise this if your servers need longer to let players in, for example because a plugin
+# loads their data first, or if mods exchange data with the client during the login. Once the player
+# has logged in, read-timeout in velocity.toml applies.
+login-timeout = 6
+
+# Servers that don't use the player-info-forwarding-mode in velocity.toml, and the mode they use
+# instead: "none", "legacy", "bungeeguard" or "modern". All of them use the same forwarding secret. For
+# example:
+#   old-survival = "legacy"
+# Anyone who can connect to a server with "none" or "legacy" without the proxy can join it as any
+# player, so a firewall has to block that. Clients older than 1.13 can't join servers with "modern".
+[server-connections.forwarding-modes]
+
+[shutdown-transfer]
+# When this proxy shuts down, should it send its players to another proxy instead of disconnecting
+# them? This needs the same [queue.redis] settings on all proxies, with enabled = true, and works with
+# clients since 1.20.5. Players go to the running proxy with the fewest players that has an address
+# below. If there is none, they are disconnected.
+enabled = false
+
+# The address of this proxy, which the other proxies send their players to. Clients have to be able to
+# reach it, so don't use an internal address. accepts-transfers in velocity.toml also has to be true.
+# With an empty address, this proxy only sends players to the others. For example:
+#   address = "proxy-1.example.com:25565"
+address = ""
+
+# Links in the pause menu of clients since 1.21. They are shown in this order, before the links that the
+# server sends. For example:
+#   [server-links.discord]
+#   label = "<#5865f2>Discord"
+#   url = "https://discord.gg/example"
+#   servers = ["lobby", "survival"]
+#
+#   [server-links.bugs]
+#   type = "bug-report"
+#   url = "https://example.com/bugs"
+# The label uses the MiniMessage format. Instead of a label, a link can have a type, which clients show
+# in their own language: "bug-report", "community-guidelines", "support", "status", "feedback",
+# "community", "website", "forums", "news" or "announcements". Clients also show a bug report link when
+# they lose the connection. Without servers, the link is for all servers.
+[server-links]
+
 [load-balancing]
 # The servers to spread players over when they join the proxy. An empty list turns this off. For
 # example:

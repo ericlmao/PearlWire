@@ -142,6 +142,8 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.jetbrains.annotations.NotNull;
+import org.pearlwire.proxy.connection.client.PendingPackets;
+import org.pearlwire.proxy.connection.player.PlayerServerLinks;
 
 /**
  * Represents a player that is connected to the proxy.
@@ -192,6 +194,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   private @MonotonicNonNull List<String> serversToTry = null;
   private final ResourcePackHandler resourcePackHandler;
   private final BundleDelimiterHandler bundleHandler = new BundleDelimiterHandler(this);
+  private final PlayerServerLinks playerServerLinks;
 
   private @Nullable String clientBrand;
   private byte @Nullable [] clientModList; // 26.4+, minecraft:mod_list payload
@@ -199,6 +202,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   private final @Nullable IdentifiedKey playerKey;
   private @Nullable ClientSettingsPacket clientSettingsPacket;
   private volatile ChatQueue chatQueue;
+  private final PendingPackets pendingPluginMessages;
   private final ChatBuilderFactory chatBuilderFactory;
   private final BossBarManager bossBarManager;
 
@@ -224,9 +228,11 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
       this.tabList = new VelocityTabListLegacy(this, server);
     }
     this.playerKey = playerKey;
-    this.chatQueue = new ChatQueue(this);
+    this.chatQueue = new ChatQueue(this, PendingPackets.ofChat(server, this));
+    this.pendingPluginMessages = PendingPackets.ofPluginMessages(server, this);
     this.chatBuilderFactory = new ChatBuilderFactory(this.getProtocolVersion());
     this.resourcePackHandler = ResourcePackHandler.create(this, server);
+    this.playerServerLinks = new PlayerServerLinks(server, this);
     this.bossBarManager = new BossBarManager(this);
   }
 
@@ -254,12 +260,20 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   public void discardChatQueue() {
     // No need for atomic swap, should only be called from event loop
     final ChatQueue oldChatQueue = chatQueue;
-    chatQueue = new ChatQueue(this);
+    chatQueue = new ChatQueue(this, PendingPackets.ofChat(server, this));
     oldChatQueue.close();
+  }
+
+  public PendingPackets getPendingPluginMessages() {
+    return pendingPluginMessages;
   }
 
   public BundleDelimiterHandler getBundleHandler() {
     return this.bundleHandler;
+  }
+
+  public PlayerServerLinks getPlayerServerLinks() {
+    return this.playerServerLinks;
   }
 
   @Override
@@ -1093,7 +1107,17 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
             this.getProtocolVersion().compareTo(ProtocolVersion.MINECRAFT_1_20_5) >= 0,
             "Player version must be 1.20.5 to be able to transfer to another host");
 
-    server.getEventManager().fire(new PreTransferEvent(this, address)).thenAccept((event) -> {
+    transfer(address);
+  }
+
+  /**
+   * Transfers this player to another host unless a plugin denies it.
+   *
+   * @param address the address of the host
+   * @return whether the client was told to connect to the host
+   */
+  public CompletableFuture<Boolean> transfer(final InetSocketAddress address) {
+    return server.getEventManager().fire(new PreTransferEvent(this, address)).thenApply(event -> {
       if (event.getResult().isAllowed()) {
         InetSocketAddress resultedAddress = event.getResult().address();
         if (resultedAddress == null) {
@@ -1103,6 +1127,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
         connection.write(new TransferPacket(
             resultedAddress.getHostString(), resultedAddress.getPort()));
       }
+      return event.getResult().isAllowed();
     });
   }
 
@@ -1162,6 +1187,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
       throw new IllegalStateException("Can only send server links in CONFIGURATION or PLAY protocol");
     }
 
+    playerServerLinks.onPluginLinks();
     connection.write(new ClientboundServerLinksPacket(links.stream()
         .map(l -> new ClientboundServerLinksPacket.ServerLink(
             l.getBuiltInType().map(Enum::ordinal).orElse(-1),
