@@ -73,8 +73,13 @@ public class GameSpyQueryHandler extends SimpleChannelInboundHandler<DatagramPac
       "hostip"
   );
 
+  // The sender address of a UDP packet can be forged, so a flood of handshakes could add a session
+  // for any number of addresses
+  private static final int MAX_SESSIONS = 10_000;
+
   private final Cache<InetAddress, Integer> sessions = Caffeine.newBuilder()
       .expireAfterWrite(30, TimeUnit.SECONDS)
+      .maximumSize(MAX_SESSIONS)
       .build();
   private final SecureRandom random;
   private final VelocityServer server;

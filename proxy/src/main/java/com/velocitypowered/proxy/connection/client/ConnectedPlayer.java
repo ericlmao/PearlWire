@@ -142,6 +142,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.jetbrains.annotations.NotNull;
+import org.pearlwire.proxy.connection.client.PendingPackets;
 
 /**
  * Represents a player that is connected to the proxy.
@@ -199,6 +200,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   private final @Nullable IdentifiedKey playerKey;
   private @Nullable ClientSettingsPacket clientSettingsPacket;
   private volatile ChatQueue chatQueue;
+  private final PendingPackets pendingPluginMessages;
   private final ChatBuilderFactory chatBuilderFactory;
   private final BossBarManager bossBarManager;
 
@@ -224,7 +226,8 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
       this.tabList = new VelocityTabListLegacy(this, server);
     }
     this.playerKey = playerKey;
-    this.chatQueue = new ChatQueue(this);
+    this.chatQueue = new ChatQueue(this, PendingPackets.ofChat(server, this));
+    this.pendingPluginMessages = PendingPackets.ofPluginMessages(server, this);
     this.chatBuilderFactory = new ChatBuilderFactory(this.getProtocolVersion());
     this.resourcePackHandler = ResourcePackHandler.create(this, server);
     this.bossBarManager = new BossBarManager(this);
@@ -254,8 +257,12 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   public void discardChatQueue() {
     // No need for atomic swap, should only be called from event loop
     final ChatQueue oldChatQueue = chatQueue;
-    chatQueue = new ChatQueue(this);
+    chatQueue = new ChatQueue(this, PendingPackets.ofChat(server, this));
     oldChatQueue.close();
+  }
+
+  public PendingPackets getPendingPluginMessages() {
+    return pendingPluginMessages;
   }
 
   public BundleDelimiterHandler getBundleHandler() {

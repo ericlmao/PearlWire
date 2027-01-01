@@ -38,6 +38,7 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.stream.Collectors;
 import net.kyori.adventure.text.Component;
+import org.pearlwire.proxy.connection.util.BackendPings;
 
 /**
  * Common utilities for handling server list ping results.
@@ -45,9 +46,17 @@ import net.kyori.adventure.text.Component;
 public class ServerListPingHandler {
 
   private final VelocityServer server;
+  private final BackendPings backendPings;
 
+  /**
+   * Creates the handler.
+   *
+   * @param server the proxy
+   */
   public ServerListPingHandler(VelocityServer server) {
     this.server = server;
+    this.backendPings = new BackendPings(
+        () -> server.getPearlWireConfiguration().floodLimits().backendPings());
   }
 
   private ServerPing constructLocalPing(ProtocolVersion version) {
@@ -92,7 +101,7 @@ public class ServerListPingHandler {
         continue;
       }
       VelocityRegisteredServer vrs = (VelocityRegisteredServer) rs.get();
-      pings.add(vrs.ping(connection.getConnection().eventLoop(), PingOptions.builder()
+      pings.add(backendPings.ping(vrs, connection.getConnection().eventLoop(), PingOptions.builder()
               .version(responseProtocolVersion).virtualHost(virtualHostStr).build()));
     }
     if (pings.isEmpty()) {

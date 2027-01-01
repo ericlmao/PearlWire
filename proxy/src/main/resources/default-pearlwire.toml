@@ -21,6 +21,21 @@ block-duplicates = true
 # effect if block-duplicates is false.
 match-obfuscated = true
 
+[flood-limits]
+# Packets wait in memory while plugins handle them. Players who send too many at once are disconnected.
+# How many plugin messages of a player can wait, and how many KiB they can have together. Mods use
+# plugin messages to talk to the server.
+plugin-messages = 1024
+plugin-message-size = 4096
+
+# How many chat messages and commands of a player can wait.
+chat-packets = 256
+
+# How many times per second the proxy pings each server if ping-passthrough is on in velocity.toml.
+# Server list pings with the same version and address share the answer of the server for a second.
+# Above the limit, the proxy answers with its own description and player count.
+backend-pings = 128
+
 [load-balancing]
 # The servers to spread players over when they join the proxy. An empty list turns this off. For
 # example:

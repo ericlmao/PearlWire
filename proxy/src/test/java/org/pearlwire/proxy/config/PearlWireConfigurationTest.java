@@ -290,6 +290,26 @@ class PearlWireConfigurationTest {
     assertTrue(exception.getMessage().startsWith("plugins.update-folder"), exception.getMessage());
   }
 
+  @Test
+  void readsFloodLimits() throws IOException {
+    assertEquals(new FloodLimitsConfiguration(1024, 4096, 256, 128), readFloodLimits(""));
+    assertEquals(new FloodLimitsConfiguration(1, 2, 3, 4), readFloodLimits("""
+        [flood-limits]
+        plugin-messages = 1
+        plugin-message-size = 2
+        chat-packets = 3
+        backend-pings = 4
+        """));
+    assertThrows(IllegalArgumentException.class,
+        () -> readFloodLimits("flood-limits.chat-packets = 0"));
+  }
+
+  private FloodLimitsConfiguration readFloodLimits(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).floodLimits();
+  }
+
   private String readUpdateFolder(String text) throws IOException {
     Path path = this.directory.resolve("pearlwire.toml");
     Files.writeString(path, text);

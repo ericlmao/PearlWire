@@ -99,6 +99,13 @@ To change this, edit `resource-packs` in `pearlwire.toml` and run
 After an update, PearlWire adds new settings to it with their default values and
 keeps the rest of the file as it is.
 
+## Flood limits
+
+PearlWire disconnects players who send so many plugin messages or chat messages
+that plugins can't keep up. It also limits how often ping passthrough pings each
+server, and shares the answer between equal pings for a second. Change the limits
+in the `flood-limits` section of `pearlwire.toml` if your mods need higher ones.
+
 ## Load balancing
 
 PearlWire can spread players over several servers when they join the proxy. Add
@@ -199,5 +206,8 @@ codebase.
 
 The queues use [Jedis](https://github.com/redis/jedis), which is licensed under
 the MIT license, to connect to Redis.
+
+The flood limits are adapted from
+[Velocity-CTD](https://github.com/GemstoneGG/Velocity-CTD).
 
 The plugin loaders are adapted from [Paper](https://github.com/PaperMC/Paper).

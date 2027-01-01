@@ -168,6 +168,11 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
         return true;
       }
 
+      int size = packet.content().readableBytes();
+      if (!player.getPendingPluginMessages().reserve(size)) {
+        return true;
+      }
+
       // Handling this stuff async means that we should probably pause
       // the connection while we toss this off into another pool
       byte[] bytes = ByteBufUtil.getBytes(packet.content());
@@ -183,7 +188,7 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
           }, player.getConnection().eventLoop()).exceptionally((ex) -> {
             logger.error("Exception while handling plugin message packet for {}", player, ex);
             return null;
-          });
+          }).thenRun(() -> player.getPendingPluginMessages().release(size));
     }
     return true;
   }

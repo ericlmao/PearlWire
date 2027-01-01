@@ -195,9 +195,10 @@ class PackHashMessageHandlerTest {
   }
 
   private void configure(boolean blockDuplicates, boolean matchObfuscated) {
-    when(server.getPearlWireConfiguration()).thenReturn(new PearlWireConfiguration(
-        new PearlWireConfiguration.ResourcePacks(blockDuplicates, matchObfuscated), null,
-        null, null, null));
+    PearlWireConfiguration configuration = mock(PearlWireConfiguration.class);
+    when(configuration.resourcePacks()).thenReturn(
+        new PearlWireConfiguration.ResourcePacks(blockDuplicates, matchObfuscated));
+    when(server.getPearlWireConfiguration()).thenReturn(configuration);
   }
 
   private void process(String channel, String message) {

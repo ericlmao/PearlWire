@@ -63,9 +63,10 @@ class ConnectedPlayerResourcePackTest {
     VelocityServer server = mock(VelocityServer.class);
     when(server.getEventManager()).thenReturn(eventManager);
     when(server.getObfuscatedPackRegistry()).thenReturn(new ObfuscatedPackRegistry());
-    when(server.getPearlWireConfiguration()).thenReturn(
-        new PearlWireConfiguration(new PearlWireConfiguration.ResourcePacks(true, true), null,
-            null, null, null));
+    PearlWireConfiguration configuration = mock(PearlWireConfiguration.class);
+    when(configuration.resourcePacks())
+        .thenReturn(new PearlWireConfiguration.ResourcePacks(true, true));
+    when(server.getPearlWireConfiguration()).thenReturn(configuration);
 
     MinecraftConnection connection = mock(MinecraftConnection.class);
     when(connection.getType()).thenReturn(ConnectionTypes.VANILLA);
