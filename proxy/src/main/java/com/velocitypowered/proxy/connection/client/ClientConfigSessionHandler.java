@@ -57,6 +57,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.pearlwire.proxy.connection.client.ConfigurationResourcePacks;
 
 /**
  * Handles the client config stage.
@@ -70,6 +71,7 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
   private final ConnectedPlayer player;
   private String brandChannel = null;
 
+  private final ConfigurationResourcePacks resourcePacks;
   private CompletableFuture<?> configurationFuture;
   private CompletableFuture<Void> configSwitchFuture;
 
@@ -82,6 +84,7 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
   public ClientConfigSessionHandler(VelocityServer server, ConnectedPlayer player) {
     this.server = server;
     this.player = player;
+    this.resourcePacks = new ConfigurationResourcePacks(server, player);
   }
 
   @Override
@@ -92,6 +95,7 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
   @Override
   public void deactivated() {
     configurationFuture = null;
+    resourcePacks.reset();
   }
 
   @Override
@@ -122,11 +126,13 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
     if (!player.resourcePackHandler().getDeduplicator().onResponse(packet)) {
       return true;
     }
-    return player.resourcePackHandler().onResourcePackResponse(
+    final boolean handled = player.resourcePackHandler().onResourcePackResponse(
         new ResourcePackResponseBundle(packet.getId(),
             packet.getHash(),
             packet.getStatus())
     );
+    resourcePacks.update();
+    return handled;
   }
 
   @Override
@@ -205,9 +211,9 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
 
   @Override
   public boolean handle(KnownPacksPacket packet) {
-    callConfigurationEvent().thenRun(() -> {
-      VelocityServerConnection targetServer =
-          player.getConnectionInFlightOrConnectedServer();
+    // The response is only for this server, even if the player has to continue with another one
+    VelocityServerConnection targetServer = player.getConnectionInFlightOrConnectedServer();
+    configure(targetServer, false).thenRun(() -> {
       if (targetServer != null) {
         targetServer.ensureConnected().write(packet);
       }
@@ -356,6 +362,11 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
     return configurationFuture = server.getEventManager().fire(new PlayerConfigurationEvent(player, player.getConnectionInFlightOrConnectedServer()));
   }
 
+  private CompletableFuture<Void> configure(VelocityServerConnection serverConn, boolean finished) {
+    return callConfigurationEvent().thenComposeAsync(
+        v -> resourcePacks.apply(serverConn, finished), player.getConnection().eventLoop());
+  }
+
   /**
    * Handles the backend finishing the config stage.
    *
@@ -381,7 +392,7 @@ public class ClientConfigSessionHandler implements MinecraftSessionHandler {
       }
     }
 
-    callConfigurationEvent().thenCompose(v -> {
+    configure(serverConn, true).thenCompose(v -> {
       return server.getEventManager().fire(new PlayerFinishConfigurationEvent(player, serverConn))
           .completeOnTimeout(null, 5, TimeUnit.SECONDS);
     }).thenRunAsync(() -> {

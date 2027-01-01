@@ -94,7 +94,21 @@ joined each server through the proxy. This does not work for 1.20.2 clients,
 which drop their packs on every switch. Plugins don't get a
 `PlayerResourcePackStatusEvent` for a pack that the client keeps.
 
-To change this, edit `resource-packs` in `pearlwire.toml` and run
+Plugins can also make clients load a pack before they join a server, instead of
+while they already play:
+
+```java
+@Subscribe
+public void onConfiguration(PlayerConfigurationResourcePackEvent event) {
+  event.setResourcePacks(this.pack);
+}
+```
+
+The event runs on every server switch, but clients don't load a pack again that
+they already have. Players join after a minute even if the pack is still loading.
+This needs a client since 1.20.2.
+
+To change which packs players keep, edit `resource-packs` in `pearlwire.toml` and run
 `/velocity reload`. This file has all settings that are not part of Velocity.
 After an update, PearlWire adds new settings to it with their default values and
 keeps the rest of the file as it is.
@@ -283,8 +297,8 @@ codebase.
 The queues use [Jedis](https://github.com/redis/jedis), which is licensed under
 the MIT license, to connect to Redis.
 
-The flood limits, timeouts, forwarding modes, transfers on shutdown and server
-links are adapted from
+The flood limits, timeouts, forwarding modes, transfers on shutdown, server links
+and resource packs during the configuration are adapted from
 [Velocity-CTD](https://github.com/GemstoneGG/Velocity-CTD).
 
 The plugin loaders are adapted from [Paper](https://github.com/PaperMC/Paper).
