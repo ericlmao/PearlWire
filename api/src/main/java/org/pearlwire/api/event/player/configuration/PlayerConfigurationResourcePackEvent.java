@@ -22,8 +22,8 @@ import org.checkerframework.checker.nullness.qual.Nullable;
  *
  * <p>Velocity will wait for this event, and then until the client has loaded all packs or failed to.
  * If that takes longer than a minute, the player joins the server while the client still loads
- * them. Servers that don't ask the client for its known packs can't wait that long, so the limit is a
- * few seconds for them.</p>
+ * them. The limit is only a few seconds for clients older than 1.20.5, and for servers that don't ask
+ * the client for its known packs, because these servers may not wait that long.</p>
  *
  * <p>The event is executed every time a player joins a server, and when a server configures a player
  * again. Packs that the client has already loaded are not sent again. They need a hash for that.</p>

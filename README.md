@@ -105,8 +105,8 @@ public void onConfiguration(PlayerConfigurationResourcePackEvent event) {
 ```
 
 The event runs on every server switch, but clients don't load a pack again that
-they already have. Players join after a minute even if the pack is still loading.
-This needs a client since 1.20.2.
+they already have. Players join after a minute even if the pack is still loading,
+or after 9 seconds with clients older than 1.20.5. This needs a client since 1.20.2.
 
 To change which packs players keep, edit `resource-packs` in `pearlwire.toml` and run
 `/velocity reload`. This file has all settings that are not part of Velocity.

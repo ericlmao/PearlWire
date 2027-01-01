@@ -17,7 +17,6 @@
 
 package org.pearlwire.proxy.connection.client;
 
-import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.api.proxy.player.ResourcePackInfo;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
@@ -40,9 +39,11 @@ import org.pearlwire.api.event.player.configuration.PlayerConfigurationResourceP
  * the configuration state until the client has loaded them.
  *
  * <p>Most servers wait for the client's known packs and keep the connection alive while they do. So
- * the proxy holds back that response, and the server doesn't notice more than a slow client. Once a
- * server since 1.20.5 has finished the configuration, it can't send anything and gives up after 15
- * seconds.</p>
+ * the proxy holds back that response, and the server doesn't notice more than a slow client.</p>
+ *
+ * <p>Once a server since 1.20.5 has finished the configuration, it can't send anything and gives up
+ * after 15 seconds. Older clients don't tell the proxy their known packs, and their server can also
+ * be a newer one that supports them with a plugin. So the limit is short for all of them.</p>
  *
  * <p>The methods have to be called on the event loop of the player.</p>
  */
@@ -133,9 +134,7 @@ public final class ConfigurationResourcePacks {
     }
 
     this.hold = new CompletableFuture<>();
-    this.secondsLeft = isFinished
-        && this.player.getProtocolVersion().noLessThan(ProtocolVersion.MINECRAFT_1_20_5)
-        ? MAX_SECONDS_AFTER_FINISH : MAX_SECONDS;
+    this.secondsLeft = isFinished ? MAX_SECONDS_AFTER_FINISH : MAX_SECONDS;
     this.task = this.player.getConnection().eventLoop()
         .scheduleAtFixedRate(this::tick, 1, 1, TimeUnit.SECONDS);
     update();

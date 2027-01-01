@@ -362,9 +362,7 @@ class ConfigurationResourcePacksTest {
     setServers(this.lobby, null);
     this.handler.handleBackendFinishUpdate(this.lobby);
     this.channel.runPendingTasks();
-    int limit = version == ProtocolVersion.MINECRAFT_1_21
-        ? ConfigurationResourcePacks.MAX_SECONDS_AFTER_FINISH : ConfigurationResourcePacks.MAX_SECONDS;
-    advance(limit - 1);
+    advance(ConfigurationResourcePacks.MAX_SECONDS_AFTER_FINISH - 1);
     assertEquals(1, this.sentToClient.size());
 
     advance(1);
