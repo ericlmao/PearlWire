@@ -21,10 +21,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.config.VelocityConfiguration;
+import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
 import com.velocitypowered.proxy.network.Connections;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
@@ -43,6 +47,7 @@ class ServerTimeoutsTest {
 
   private final VelocityServer server = mock(VelocityServer.class);
   private final VelocityConfiguration configuration = mock(VelocityConfiguration.class);
+  private final ConnectedPlayer player = mock(ConnectedPlayer.class);
   private final EmbeddedChannel channel = new EmbeddedChannel();
   private boolean timedOut;
 
@@ -72,10 +77,24 @@ class ServerTimeoutsTest {
   void usesReadTimeoutAfterLogin() {
     connect();
     timesOutAfter(5);
-    ServerTimeouts.onLogin(this.server, this.channel.pipeline());
+    ServerTimeouts.onLogin(this.server, this.player, this.channel.pipeline());
 
     assertFalse(timesOutAfter(29));
     assertTrue(timesOutAfter(2));
+  }
+
+  @Test
+  void keepsClientWaitingWhileServerIsSilent() {
+    connect();
+    ServerTimeouts.onLogin(this.server, this.player, this.channel.pipeline());
+    timesOutAfter(9);
+    verify(this.player, never()).sendKeepAlive();
+
+    timesOutAfter(2);
+    verify(this.player).sendKeepAlive();
+    timesOutAfter(10);
+    verify(this.player, times(2)).sendKeepAlive();
+    assertFalse(this.timedOut);
   }
 
   @Test
@@ -88,7 +107,7 @@ class ServerTimeoutsTest {
 
   @Test
   void supportsPipelineWithoutTimeout() {
-    ServerTimeouts.onLogin(this.server, this.channel.pipeline());
+    ServerTimeouts.onLogin(this.server, this.player, this.channel.pipeline());
 
     assertNull(this.channel.pipeline().get(Connections.READ_TIMEOUT));
   }

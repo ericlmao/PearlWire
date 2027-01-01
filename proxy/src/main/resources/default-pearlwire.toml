@@ -39,7 +39,8 @@ backend-pings = 128
 [server-connections]
 # How many seconds a server can be silent while a player logs in to it. After that, the proxy tries the
 # next server. Raise this if your servers need longer to let players in, for example because a plugin
-# loads their data first. Once the player has logged in, read-timeout in velocity.toml applies.
+# loads their data first, or if mods exchange data with the client during the login. Once the player
+# has logged in, read-timeout in velocity.toml applies.
 login-timeout = 6
 
 # Servers that don't use the player-info-forwarding-mode in velocity.toml, and the mode they use

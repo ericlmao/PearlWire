@@ -183,7 +183,7 @@ public class LoginSessionHandler implements MinecraftSessionHandler {
 
     // Move into the PLAY phase.
     MinecraftConnection smc = serverConn.ensureConnected();
-    ServerTimeouts.onLogin(server, smc.getChannel().pipeline());
+    ServerTimeouts.onLogin(server, serverConn.getPlayer(), smc.getChannel().pipeline());
     if (smc.getProtocolVersion().lessThan(ProtocolVersion.MINECRAFT_1_20_2)) {
       smc.setActiveSessionHandler(StateRegistry.PLAY, new TransitionSessionHandler(server, serverConn, resultFuture));
     } else {
