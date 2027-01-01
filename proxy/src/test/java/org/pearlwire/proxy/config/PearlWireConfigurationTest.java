@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.velocitypowered.api.util.ServerLink;
 import com.velocitypowered.proxy.config.PlayerInfoForwarding;
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -30,6 +31,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -37,6 +41,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.pearlwire.proxy.config.LoadBalancingConfiguration.Strategy;
 import org.pearlwire.proxy.config.PearlWireConfiguration.ResourcePacks;
+import org.pearlwire.proxy.config.ServerLinksConfiguration.Link;
 
 class PearlWireConfigurationTest {
 
@@ -351,6 +356,59 @@ class PearlWireConfigurationTest {
     Path path = this.directory.resolve("pearlwire.toml");
     Files.writeString(path, text);
     return PearlWireConfiguration.read(path).shutdownTransfer();
+  }
+
+  @Test
+  void readsServerLinks() throws IOException {
+    assertEquals(new ServerLinksConfiguration(List.of()), readServerLinks(""));
+
+    Link website = new Link(null, Component.text("Website", NamedTextColor.RED),
+        "https://example.com", Set.of());
+    Link bugs = new Link(ServerLink.Type.BUG_REPORT, null, "http://example.com/bugs",
+        Set.of("lobby", "survival"));
+    Link discord = new Link(null, Component.text("Discord"), "https://discord.example.com",
+        Set.of("lobby"));
+    ServerLinksConfiguration links = readServerLinks("""
+        [server-links.website]
+        label = "<red>Website"
+        url = "https://example.com"
+        [server-links.bugs]
+        type = "bug-report"
+        url = "http://example.com/bugs"
+        servers = ["Lobby", "survival"]
+        [server-links.a]
+        label = "Discord"
+        url = "https://discord.example.com"
+        servers = ["lobby"]
+        """);
+    assertEquals(List.of(website, bugs, discord), links.links());
+    assertEquals(List.of(website, bugs), links.forServer("Survival"));
+    assertEquals(List.of(website), links.forServer("other"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "label = \"a\"",
+      "url = \"https://example.com\"",
+      "label = \"a\"\ntype = \"news\"\nurl = \"https://example.com\"",
+      "type = \"blog\"\nurl = \"https://example.com\"",
+      "label = \"a\"\nurl = \"example.com\"",
+      "label = \"a\"\nurl = \"ftp://example.com\"",
+      "label = \"a\"\nurl = \"https://exa mple.com\"",
+      "label = \"a\"\nurl = \"https://example.com\"\nservers = \"lobby\"",
+      "label = \"a\"\nurl = \"https://example.com\"\nserver = [\"lobby\"]",
+  })
+  void rejectsInvalidServerLinks(String settings) {
+    IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        () -> readServerLinks("[server-links.link]\n" + settings));
+
+    assertTrue(exception.getMessage().startsWith("server-links.link"), exception.getMessage());
+  }
+
+  private ServerLinksConfiguration readServerLinks(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).serverLinks();
   }
 
   @Test

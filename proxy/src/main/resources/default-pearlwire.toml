@@ -63,6 +63,22 @@ enabled = false
 #   address = "proxy-1.example.com:25565"
 address = ""
 
+# Links in the pause menu of clients since 1.21. They are shown in this order, before the links that the
+# server sends. For example:
+#   [server-links.discord]
+#   label = "<#5865f2>Discord"
+#   url = "https://discord.gg/example"
+#   servers = ["lobby", "survival"]
+#
+#   [server-links.bugs]
+#   type = "bug-report"
+#   url = "https://example.com/bugs"
+# The label uses the MiniMessage format. Instead of a label, a link can have a type, which clients show
+# in their own language: "bug-report", "community-guidelines", "support", "status", "feedback",
+# "community", "website", "forums", "news" or "announcements". Clients also show a bug report link when
+# they lose the connection. Without servers, the link is for all servers.
+[server-links]
+
 [load-balancing]
 # The servers to spread players over when they join the proxy. An empty list turns this off. For
 # example:

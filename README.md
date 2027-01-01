@@ -159,6 +159,29 @@ Clients older than 1.13 can't join servers that use `modern`. They can only join
 the proxy if at least one server has a different mode. New modes apply to players
 who connect to the server after `/velocity reload`.
 
+## Server links
+
+Clients since 1.21 can show links in their pause menu. Add yours to
+`pearlwire.toml` and run `/velocity reload`:
+
+```toml
+[server-links.discord]
+label = "<#5865f2>Discord"
+url = "https://discord.gg/example"
+
+[server-links.bugs]
+type = "bug-report"
+url = "https://example.com/bugs"
+servers = ["survival"]
+```
+
+The comments in the file list all types. Without `servers`, players see the link
+on every server.
+
+If a server sends its own links, they are shown after yours. If a plugin on the
+proxy sets the links of a player, the player only sees those until they switch
+servers or the server sends links.
+
 ## Load balancing
 
 PearlWire can spread players over several servers when they join the proxy. Add
@@ -260,7 +283,8 @@ codebase.
 The queues use [Jedis](https://github.com/redis/jedis), which is licensed under
 the MIT license, to connect to Redis.
 
-The flood limits, timeouts, forwarding modes and transfers on shutdown are adapted
-from [Velocity-CTD](https://github.com/GemstoneGG/Velocity-CTD).
+The flood limits, timeouts, forwarding modes, transfers on shutdown and server
+links are adapted from
+[Velocity-CTD](https://github.com/GemstoneGG/Velocity-CTD).
 
 The plugin loaders are adapted from [Paper](https://github.com/PaperMC/Paper).

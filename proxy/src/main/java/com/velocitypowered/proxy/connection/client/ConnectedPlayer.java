@@ -143,6 +143,7 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.jetbrains.annotations.NotNull;
 import org.pearlwire.proxy.connection.client.PendingPackets;
+import org.pearlwire.proxy.connection.player.PlayerServerLinks;
 
 /**
  * Represents a player that is connected to the proxy.
@@ -193,6 +194,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
   private @MonotonicNonNull List<String> serversToTry = null;
   private final ResourcePackHandler resourcePackHandler;
   private final BundleDelimiterHandler bundleHandler = new BundleDelimiterHandler(this);
+  private final PlayerServerLinks playerServerLinks;
 
   private @Nullable String clientBrand;
   private byte @Nullable [] clientModList; // 26.4+, minecraft:mod_list payload
@@ -230,6 +232,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
     this.pendingPluginMessages = PendingPackets.ofPluginMessages(server, this);
     this.chatBuilderFactory = new ChatBuilderFactory(this.getProtocolVersion());
     this.resourcePackHandler = ResourcePackHandler.create(this, server);
+    this.playerServerLinks = new PlayerServerLinks(server, this);
     this.bossBarManager = new BossBarManager(this);
   }
 
@@ -267,6 +270,10 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
 
   public BundleDelimiterHandler getBundleHandler() {
     return this.bundleHandler;
+  }
+
+  public PlayerServerLinks getPlayerServerLinks() {
+    return this.playerServerLinks;
   }
 
   @Override
@@ -1180,6 +1187,7 @@ public class ConnectedPlayer implements MinecraftConnectionAssociation, Player, 
       throw new IllegalStateException("Can only send server links in CONFIGURATION or PLAY protocol");
     }
 
+    playerServerLinks.onPluginLinks();
     connection.write(new ClientboundServerLinksPacket(links.stream()
         .map(l -> new ClientboundServerLinksPacket.ServerLink(
             l.getBuiltInType().map(Enum::ordinal).orElse(-1),

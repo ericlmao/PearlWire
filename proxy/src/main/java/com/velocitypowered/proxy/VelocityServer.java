@@ -118,6 +118,7 @@ import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.pearlwire.proxy.config.PearlWireConfiguration;
 import org.pearlwire.proxy.connection.ForwardingModes;
+import org.pearlwire.proxy.connection.player.PlayerServerLinks;
 import org.pearlwire.proxy.connection.player.resourcepack.ObfuscatedPackRegistry;
 import org.pearlwire.proxy.connection.player.resourcepack.PackHashMessageHandler;
 import org.pearlwire.proxy.plugin.PluginUpdater;
@@ -639,7 +640,12 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     commandManager.setAnnounceProxyCommands(newConfiguration.isAnnounceProxyCommands());
     ipAttemptLimiter = Ratelimiters.createWithMilliseconds(newConfiguration.getLoginRatelimit());
     this.configuration = newConfiguration;
+    final boolean haveLinksChanged =
+        !newPearlWireConfiguration.serverLinks().equals(pearlWireConfiguration.serverLinks());
     this.pearlWireConfiguration = newPearlWireConfiguration;
+    if (haveLinksChanged) {
+      PlayerServerLinks.reload(connectionsByUuid.values());
+    }
     packHashMessageHandler.onConfigurationLoad();
     queueManager.reload();
     loadBalancer.reload();
