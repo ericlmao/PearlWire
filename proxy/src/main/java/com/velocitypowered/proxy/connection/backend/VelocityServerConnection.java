@@ -38,6 +38,7 @@ import com.velocitypowered.proxy.connection.MinecraftSessionHandler;
 import com.velocitypowered.proxy.connection.PlayerDataForwarding;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
 import com.velocitypowered.proxy.connection.forge.modern.ModernForgeConnectionType;
+import com.velocitypowered.proxy.connection.util.ConnectionRequestResults;
 import com.velocitypowered.proxy.connection.util.ConnectionRequestResults.Impl;
 import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.packet.HandshakePacket;
@@ -53,9 +54,11 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import net.kyori.adventure.text.Component;
 import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.jetbrains.annotations.NotNull;
+import org.pearlwire.proxy.connection.ForwardingModes;
 
 /**
  * Handles a connection from the proxy to some backend server.
@@ -66,6 +69,8 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
   private final @Nullable VelocityRegisteredServer previousServer;
   private final ConnectedPlayer proxyPlayer;
   private final VelocityServer server;
+  // Stays the same when the configuration changes, so all checks during the login use the same mode
+  private final PlayerInfoForwarding forwardingMode;
   private @Nullable MinecraftConnection connection;
   private boolean hasCompletedJoin = false;
   private boolean clientLoaded = false; // 1.21.4+
@@ -89,6 +94,7 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
     this.previousServer = previousServer;
     this.proxyPlayer = proxyPlayer;
     this.server = server;
+    this.forwardingMode = ForwardingModes.of(server, registeredServer);
   }
 
   /**
@@ -98,6 +104,12 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
    *     representing whether the connection succeeded
    */
   public CompletableFuture<Impl> connect() {
+    if (!ForwardingModes.supports(forwardingMode, proxyPlayer.getProtocolVersion())) {
+      return CompletableFuture.completedFuture(ConnectionRequestResults.forDisconnect(
+          Component.translatable("velocity.error.modern-forwarding-needs-new-client"),
+          registeredServer));
+    }
+
     CompletableFuture<Impl> result = new CompletableFuture<>();
     // Note: we use the event loop for the connection the player is on. This reduces context
     // switches.
@@ -148,7 +160,7 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
       proxyPlayer.getVirtualHost().orElseGet(() ->
         registeredServer.getServerInfo().getAddress()).getHostString(),
       getPlayerRemoteAddressAsString(),
-      proxyPlayer.getGameProfile()
+      ForwardingModes.legacyProfile(proxyPlayer)
     );
   }
 
@@ -164,7 +176,6 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
 
   private void startHandshake() {
     final MinecraftConnection mc = ensureConnected();
-    PlayerInfoForwarding forwardingMode = server.getConfiguration().getPlayerInfoForwardingMode();
 
     // Initiate the handshake.
     ProtocolVersion protocolVersion = proxyPlayer.getConnection().getProtocolVersion();
@@ -203,6 +214,10 @@ public class VelocityServerConnection implements MinecraftConnectionAssociation,
               proxyPlayer.getIdentifiedKey()));
     }
     mc.flush();
+  }
+
+  PlayerInfoForwarding getForwardingMode() {
+    return forwardingMode;
   }
 
   public @Nullable MinecraftConnection getConnection() {

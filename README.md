@@ -116,6 +116,26 @@ A server that doesn't respond while a player logs in to it has 6 seconds before
 PearlWire tries the next one. Change `login-timeout` in the `server-connections`
 section of `pearlwire.toml` if your servers need longer to let players in.
 
+## Forwarding modes
+
+Servers can use a different player info forwarding mode than
+`player-info-forwarding-mode` in `velocity.toml`. This helps if some of them don't
+support modern forwarding:
+
+```toml
+[server-connections.forwarding-modes]
+old-survival = "legacy"
+```
+
+All servers share the same forwarding secret. Anyone who can connect to a server
+with the mode `legacy` or `none` without the proxy can join it as any player, so
+block that with a firewall. PearlWire warns you about these servers if your other
+servers are protected by the secret.
+
+Clients older than 1.13 can't join servers that use `modern`. They can only join
+the proxy if at least one server has a different mode. New modes apply to players
+who connect to the server after `/velocity reload`.
+
 ## Load balancing
 
 PearlWire can spread players over several servers when they join the proxy. Add
@@ -217,7 +237,7 @@ codebase.
 The queues use [Jedis](https://github.com/redis/jedis), which is licensed under
 the MIT license, to connect to Redis.
 
-The flood limits and timeouts are adapted from
+The flood limits, timeouts and forwarding modes are adapted from
 [Velocity-CTD](https://github.com/GemstoneGG/Velocity-CTD).
 
 The plugin loaders are adapted from [Paper](https://github.com/PaperMC/Paper).

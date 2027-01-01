@@ -42,6 +42,14 @@ backend-pings = 128
 # loads their data first. Once the player has logged in, read-timeout in velocity.toml applies.
 login-timeout = 6
 
+# Servers that don't use the player-info-forwarding-mode in velocity.toml, and the mode they use
+# instead: "none", "legacy", "bungeeguard" or "modern". All of them use the same forwarding secret. For
+# example:
+#   old-survival = "legacy"
+# Anyone who can connect to a server with "none" or "legacy" without the proxy can join it as any
+# player, so a firewall has to block that. Clients older than 1.13 can't join servers with "modern".
+[server-connections.forwarding-modes]
+
 [load-balancing]
 # The servers to spread players over when they join the proxy. An empty list turns this off. For
 # example:

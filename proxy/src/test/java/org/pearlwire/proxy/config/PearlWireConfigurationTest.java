@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.velocitypowered.proxy.config.PlayerInfoForwarding;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -312,12 +313,39 @@ class PearlWireConfigurationTest {
 
   @Test
   void readsServerConnections() throws IOException {
-    assertEquals(new ServerConnectionsConfiguration(Duration.ofSeconds(6)),
+    assertEquals(new ServerConnectionsConfiguration(Duration.ofSeconds(6), Map.of()),
         readServerConnections(""));
-    assertEquals(new ServerConnectionsConfiguration(Duration.ofSeconds(20)),
+    assertEquals(new ServerConnectionsConfiguration(Duration.ofSeconds(20), Map.of()),
         readServerConnections("server-connections.login-timeout = 20"));
     assertThrows(IllegalArgumentException.class,
         () -> readServerConnections("server-connections.login-timeout = 0"));
+  }
+
+  @Test
+  void readsForwardingModes() throws IOException {
+    assertEquals(
+        Map.of("lobby", PlayerInfoForwarding.LEGACY, "1.8", PlayerInfoForwarding.BUNGEEGUARD),
+        readServerConnections("""
+            [server-connections.forwarding-modes]
+            Lobby = "legacy"
+            "1.8" = "BungeeGuard"
+            """).forwardingModes());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "lobby = \"moderm\"",
+      "lobby = \"\"",
+      "lobby = true",
+      "1.8 = \"modern\"",
+      "lobby = \"modern\"\nLobby = \"none\"",
+  })
+  void rejectsInvalidForwardingModes(String setting) {
+    IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+        () -> readServerConnections("[server-connections.forwarding-modes]\n" + setting));
+
+    assertTrue(exception.getMessage().startsWith("server-connections.forwarding-modes"),
+        exception.getMessage());
   }
 
   private ServerConnectionsConfiguration readServerConnections(String text) throws IOException {

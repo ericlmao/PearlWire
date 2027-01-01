@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -78,7 +77,10 @@ class PendingPacketsTest {
 
     when(this.backend.eventLoop()).thenReturn(this.channel.eventLoop());
     when(this.backend.getState()).thenReturn(StateRegistry.PLAY);
-    doAnswer(call -> this.written.add(call.getArgument(0))).when(this.backend).write(any());
+    when(this.backend.write(any())).thenAnswer(call -> {
+      this.written.add(call.getArgument(0));
+      return null;
+    });
     VelocityServerConnection connection = mock(VelocityServerConnection.class);
     when(connection.getConnection()).thenReturn(this.backend);
     when(connection.ensureConnected()).thenReturn(this.backend);

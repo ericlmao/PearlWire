@@ -18,15 +18,21 @@
 package org.pearlwire.proxy.config;
 
 import com.electronwill.nightconfig.core.Config;
+import com.electronwill.nightconfig.core.UnmodifiableConfig;
+import com.velocitypowered.proxy.config.PlayerInfoForwarding;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Map;
 
 /**
  * The {@code server-connections} section.
  *
  * @param loginTimeout how long a server can be silent while a player logs in to it
+ * @param forwardingModes the player info forwarding mode of servers that don't use the one in {@code
+ *     velocity.toml}, by their name in lower case
  */
-public record ServerConnectionsConfiguration(Duration loginTimeout) {
+public record ServerConnectionsConfiguration(Duration loginTimeout,
+    Map<String, PlayerInfoForwarding> forwardingModes) {
 
   private static final int MAX_TIMEOUT = 60 * 60;
 
@@ -41,6 +47,27 @@ public record ServerConnectionsConfiguration(Duration loginTimeout) {
   static ServerConnectionsConfiguration read(Config config, Config defaults) {
     SectionReader reader = new SectionReader("server-connections", config, defaults, Map.of());
     return new ServerConnectionsConfiguration(
-        Duration.ofSeconds(reader.integer("login-timeout", 1, MAX_TIMEOUT)));
+        Duration.ofSeconds(reader.integer("login-timeout", 1, MAX_TIMEOUT)),
+        readForwardingModes(config, reader));
+  }
+
+  private static Map<String, PlayerInfoForwarding> readForwardingModes(Config config,
+      SectionReader reader) {
+    String setting = reader.source("forwarding-modes");
+    Map<String, PlayerInfoForwarding> modes =
+        reader.table("forwarding-modes", value -> parseForwardingMode(setting, value));
+    if (config.get(setting) instanceof UnmodifiableConfig table && table.size() != modes.size()) {
+      throw new IllegalArgumentException(setting + " has more than one mode for the same server");
+    }
+    return modes;
+  }
+
+  private static PlayerInfoForwarding parseForwardingMode(String setting, Object value) {
+    return Arrays.stream(PlayerInfoForwarding.values())
+        .filter(mode -> mode.name().equalsIgnoreCase(value.toString()))
+        .findFirst()
+        .orElseThrow(() -> new IllegalArgumentException(setting + " contains \"" + value
+            + "\", but the modes have to be one of "
+            + Arrays.toString(PlayerInfoForwarding.values())));
   }
 }

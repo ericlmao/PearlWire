@@ -117,6 +117,7 @@ import org.checkerframework.checker.nullness.qual.MonotonicNonNull;
 import org.checkerframework.checker.nullness.qual.NonNull;
 import org.checkerframework.checker.nullness.qual.Nullable;
 import org.pearlwire.proxy.config.PearlWireConfiguration;
+import org.pearlwire.proxy.connection.ForwardingModes;
 import org.pearlwire.proxy.connection.player.resourcepack.ObfuscatedPackRegistry;
 import org.pearlwire.proxy.connection.player.resourcepack.PackHashMessageHandler;
 import org.pearlwire.proxy.plugin.PluginUpdater;
@@ -459,6 +460,8 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
 
     try {
       pearlWireConfiguration = PearlWireConfiguration.read(PearlWireConfiguration.PATH);
+      ForwardingModes.validate(configuration,
+          pearlWireConfiguration.serverConnections().forwardingModes());
       packHashMessageHandler.onConfigurationLoad();
     } catch (Exception e) {
       logger.error("Unable to read/load/save your pearlwire.toml. The server will shut down.", e);
@@ -537,6 +540,8 @@ public class VelocityServer implements ProxyServer, ForwardingAudience {
     if (!newConfiguration.validate()) {
       return false;
     }
+    ForwardingModes.validate(newConfiguration,
+        newPearlWireConfiguration.serverConnections().forwardingModes());
 
     // Re-register servers. If a server is being replaced or removed, make sure to note what
     // players need to move back to a fallback server.

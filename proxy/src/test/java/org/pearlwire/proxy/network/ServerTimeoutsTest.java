@@ -31,6 +31,7 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.timeout.ReadTimeoutException;
 import java.time.Duration;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,7 +50,7 @@ class ServerTimeoutsTest {
   void setUp() {
     PearlWireConfiguration pearlWireConfiguration = mock(PearlWireConfiguration.class);
     when(pearlWireConfiguration.serverConnections())
-        .thenReturn(new ServerConnectionsConfiguration(Duration.ofSeconds(6)));
+        .thenReturn(new ServerConnectionsConfiguration(Duration.ofSeconds(6), Map.of()));
     when(this.server.getPearlWireConfiguration()).thenReturn(pearlWireConfiguration);
     when(this.server.getConfiguration()).thenReturn(this.configuration);
     setReadTimeout(30);
