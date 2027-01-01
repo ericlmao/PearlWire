@@ -31,6 +31,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -109,7 +110,7 @@ public final class ShutdownTransfer {
             + "accepts-transfers is false in velocity.toml.");
       }
     }
-    this.worker.execute(() -> run(() -> apply(newSettings)));
+    execute(() -> apply(newSettings));
   }
 
   private void apply(Settings newSettings) {
@@ -162,6 +163,14 @@ public final class ShutdownTransfer {
     }
   }
 
+  private void execute(Runnable operation) {
+    try {
+      this.worker.execute(() -> run(operation));
+    } catch (RejectedExecutionException e) {
+      logger.debug("The players have already been sent to other proxies", e);
+    }
+  }
+
   private void run(Runnable operation) {
     try {
       operation.run();
@@ -177,7 +186,7 @@ public final class ShutdownTransfer {
   /** Stops other proxies from sending players to this one. It no longer accepts connections. */
   public void close() {
     this.isClosed = true;
-    this.worker.execute(() -> run(this::announce));
+    execute(this::announce);
   }
 
   /**
@@ -213,7 +222,7 @@ public final class ShutdownTransfer {
           .forEach(player -> player.disconnect(reason));
     }
 
-    this.worker.execute(() -> run(this::closeRegistry));
+    execute(this::closeRegistry);
     this.worker.shutdown();
   }
 

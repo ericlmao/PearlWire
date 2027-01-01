@@ -124,6 +124,8 @@ class ShutdownTransferTest {
     this.transfer.close();
     this.transfer.evacuate(List.of(), REASON);
     verify(this.registry, timeout(WAIT)).close();
+    // Plugins can still close the listeners
+    this.transfer.close();
     InOrder order = inOrder(this.registry);
     order.verify(this.registry).announce(any());
     order.verify(this.registry).withdraw();
