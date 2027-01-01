@@ -58,6 +58,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -132,12 +134,12 @@ class BackendResourcePackTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void keepsObfuscatedPackOnServerSwitch(boolean configuration) {
+  void keepsObfuscatedPackOnServerSwitch(boolean configuration) throws InterruptedException {
     // Plugins can use the announcements too
-    List<PluginMessageEvent> announcements = new ArrayList<>();
+    CountDownLatch announcements = new CountDownLatch(2);
     eventManager.register(FakePluginManager.PLUGIN_A, PluginMessageEvent.class, (short) 0, event -> {
-      announcements.add(event);
       event.setResult(PluginMessageEvent.ForwardResult.handled());
+      announcements.countDown();
     });
     if (configuration) {
       clientHandler = new ClientConfigSessionHandler(server, player);
@@ -154,7 +156,8 @@ class BackendResourcePackTest {
     channel.runPendingTasks();
 
     assertEquals(List.of(), sentToClient);
-    assertEquals(2, announcements.size());
+    // The plugin gets them on another thread
+    assertTrue(announcements.await(5, TimeUnit.SECONDS));
     assertEquals(List.of(Status.ACCEPTED, Status.DOWNLOADED, Status.SUCCESSFUL),
         sentToServer.stream().map(packet -> ((ResourcePackResponsePacket) packet).getStatus())
             .toList());
