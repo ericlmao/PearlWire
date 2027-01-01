@@ -310,6 +310,22 @@ class PearlWireConfigurationTest {
     return PearlWireConfiguration.read(path).floodLimits();
   }
 
+  @Test
+  void readsServerConnections() throws IOException {
+    assertEquals(new ServerConnectionsConfiguration(Duration.ofSeconds(6)),
+        readServerConnections(""));
+    assertEquals(new ServerConnectionsConfiguration(Duration.ofSeconds(20)),
+        readServerConnections("server-connections.login-timeout = 20"));
+    assertThrows(IllegalArgumentException.class,
+        () -> readServerConnections("server-connections.login-timeout = 0"));
+  }
+
+  private ServerConnectionsConfiguration readServerConnections(String text) throws IOException {
+    Path path = this.directory.resolve("pearlwire.toml");
+    Files.writeString(path, text);
+    return PearlWireConfiguration.read(path).serverConnections();
+  }
+
   private String readUpdateFolder(String text) throws IOException {
     Path path = this.directory.resolve("pearlwire.toml");
     Files.writeString(path, text);

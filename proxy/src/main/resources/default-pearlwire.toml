@@ -36,6 +36,12 @@ chat-packets = 256
 # Above the limit, the proxy answers with its own description and player count.
 backend-pings = 128
 
+[server-connections]
+# How many seconds a server can be silent while a player logs in to it. After that, the proxy tries the
+# next server. Raise this if your servers need longer to let players in, for example because a plugin
+# loads their data first. Once the player has logged in, read-timeout in velocity.toml applies.
+login-timeout = 6
+
 [load-balancing]
 # The servers to spread players over when they join the proxy. An empty list turns this off. For
 # example:

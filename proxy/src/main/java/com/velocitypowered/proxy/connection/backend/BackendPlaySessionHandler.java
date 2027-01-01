@@ -500,8 +500,9 @@ public class BackendPlaySessionHandler implements MinecraftSessionHandler {
   @Override
   public void exception(Throwable throwable) {
     exceptionTriggered = true;
-    serverConn.getPlayer().handleConnectionException(serverConn.getServer(), throwable,
-        !(throwable instanceof ReadTimeoutException));
+    boolean safe = !(throwable instanceof ReadTimeoutException)
+        || server.getConfiguration().isFailoverOnUnexpectedServerDisconnect();
+    serverConn.getPlayer().handleConnectionException(serverConn.getServer(), throwable, safe);
   }
 
   public VelocityServer getServer() {

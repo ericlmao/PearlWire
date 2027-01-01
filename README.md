@@ -106,6 +106,16 @@ that plugins can't keep up. It also limits how often ping passthrough pings each
 server, and shares the answer between equal pings for a second. Change the limits
 in the `flood-limits` section of `pearlwire.toml` if your mods need higher ones.
 
+## Servers that stop responding
+
+If a server stops responding, PearlWire moves its players to a fallback server
+once `read-timeout` is over. Velocity disconnects them. To turn this off, set
+`failover-on-unexpected-server-disconnect` to `false` in `velocity.toml`.
+
+A server that doesn't respond while a player logs in to it has 6 seconds before
+PearlWire tries the next one. Change `login-timeout` in the `server-connections`
+section of `pearlwire.toml` if your servers need longer to let players in.
+
 ## Load balancing
 
 PearlWire can spread players over several servers when they join the proxy. Add
@@ -207,7 +217,7 @@ codebase.
 The queues use [Jedis](https://github.com/redis/jedis), which is licensed under
 the MIT license, to connect to Redis.
 
-The flood limits are adapted from
+The flood limits and timeouts are adapted from
 [Velocity-CTD](https://github.com/GemstoneGG/Velocity-CTD).
 
 The plugin loaders are adapted from [Paper](https://github.com/PaperMC/Paper).
